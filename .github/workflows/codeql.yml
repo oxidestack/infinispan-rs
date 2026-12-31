@@ -70,7 +70,7 @@ jobs:
           persist-credentials: false
       - if: ${{ matrix.language == 'rust' }}
         run: |
-          git clone --depth 1 https://github.com/oxidestack/jgroups.git ../jgroups-rs \
+          git clone --depth 1 --branch v5.2 https://github.com/oxidestack/jgroups.git ../jgroups-rs \
             || echo "::warning::../jgroups-rs not cloned: the Rust is analysed without it"
           git clone --depth 1 https://github.com/oxidestack/caffeine-rs.git ../caffeine-rs \
             || echo "::warning::../caffeine-rs not cloned: the Rust is analysed without it"
