@@ -21,11 +21,15 @@ disagree on behaviour a client can see, Infinispan is right. The upstream source
 On this branch the vectors, the recording tools and the Java class citations in the code are still 14.0.35.Final's until
 each part is ported.
 
+Every test has a line in `tests/upstream_map.tsv` naming the upstream method it ports, or `own`
+([`docs/upstream-tests.md`](docs/upstream-tests.md)).
+
 ## Build and test
 
 ```sh
 git submodule update --init   # the pinned upstream sources some tests read
 cargo test          # unit and vector-driven tests
+make tally          # cargo test tallied per upstream test class (docs/upstream-tests.md)
 make lint           # cargo clippy --all-targets -- -D warnings
 make deny           # licences, advisories, sources against deny.toml (cargo install cargo-deny --locked)
 make public-check   # no private name, local path or internal host in a tracked file

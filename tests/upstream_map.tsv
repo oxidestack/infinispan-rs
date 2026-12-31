@@ -1,0 +1,320 @@
+# Every test of the crate: `ported` or `adapted` with the upstream method(s) it ports, or `own`.
+# tools/tally/tally.py checks it against cargo test and the upstream test trees; docs/upstream-tests.md says how to edit it.
+# test	kind	upstream methods	note
+bounded_data_container_test::a_bounded_container_never_holds_more_than_max_count_entries	own	-	-
+bounded_data_container_test::a_bounded_joiner_evicts_while_applying_state	own	-	-
+bounded_data_container_test::a_peek_does_not_count_as_an_access_but_the_entry_is_returned	own	-	-
+bounded_data_container_test::a_plain_listener_gets_the_evicted_event_and_a_cluster_listener_never_does	own	-	-
+bounded_data_container_test::a_read_after_eviction_misses_locally_on_the_evicting_node	own	-	-
+bounded_data_container_test::an_unbounded_container_evicts_nothing	own	-	-
+bounded_data_container_test::eviction_sends_nothing_on_the_wire	own	-	-
+bounded_data_container_test::frequently_read_entries_survive_a_flood_of_cold_writes	own	-	-
+bounded_data_container_test::java_hash_codes_of_keys	own	-	-
+bounded_data_container_test::off_heap_and_exception_eviction_are_refused	own	-	-
+bounded_data_container_test::only_the_expectations_cache_is_bounded_and_every_node_holds_at_most_max_count	own	-	-
+bounded_data_container_test::removed_keys_no_longer_take_capacity	own	-	-
+bounded_data_container_test::test_default_configuration_data_container	ported	DataContainerFactoryTest#testDefaultConfigurationDataContainer	-
+bounded_data_container_test::test_default_segmented	adapted	DataContainerFactoryTest#testDefaultSegmented	uses REPL_SYNC where upstream uses DIST_ASYNC
+bounded_data_container_test::test_eviction_remove_not_segmented	ported	DataContainerFactoryTest#testEvictionRemoveNotSegmented	-
+bounded_data_container_test::test_eviction_remove_segmented	adapted	DataContainerFactoryTest#testEvictionRemoveSegmented	uses REPL_SYNC where upstream uses DIST_ASYNC
+cache_equality::a_value_class_without_equals_is_only_equal_to_the_same_instance	own	-	-
+cache_equality::versioned_wrapper_equals_compares_version_and_value	own	-	-
+cache_notifier_impl_test::test_notify_cache_entries_evicted	adapted	CacheNotifierImplTest#testNotifyCacheEntriesEvicted	does not assert the event's cache
+cache_notifier_impl_test::test_notify_cache_entry_activated	adapted	CacheNotifierImplTest#testNotifyCacheEntryActivated	does not assert the event's cache
+cache_notifier_impl_test::test_notify_cache_entry_created	ported	CacheNotifierImplTest#testNotifyCacheEntryCreated	-
+cache_notifier_impl_test::test_notify_cache_entry_evicted	ported	CacheNotifierImplTest#testNotifyCacheEntryEvicted	-
+cache_notifier_impl_test::test_notify_cache_entry_expired	ported	CacheNotifierImplTest#testNotifyCacheEntryExpired	-
+cache_notifier_impl_test::test_notify_cache_entry_invalidated	ported	CacheNotifierImplTest#testNotifyCacheEntryInvalidated	-
+cache_notifier_impl_test::test_notify_cache_entry_loaded	adapted	CacheNotifierImplTest#testNotifyCacheEntryLoaded	does not assert the event's cache
+cache_notifier_impl_test::test_notify_cache_entry_modified	adapted	CacheNotifierImplTest#testNotifyCacheEntryModified	does not assert the cache of the second event
+cache_notifier_impl_test::test_notify_cache_entry_passivated	ported	CacheNotifierImplTest#testNotifyCacheEntryPassivated	-
+cache_notifier_impl_test::test_notify_cache_entry_removed	adapted	CacheNotifierImplTest#testNotifyCacheEntryRemoved	does not assert the event's cache
+cache_notifier_impl_test::test_notify_cache_entry_visited	ported	CacheNotifierImplTest#testNotifyCacheEntryVisited	-
+cache_notifier_impl_test::test_notify_transaction_completed	adapted	CacheNotifierImplTest#testNotifyTransactionCompleted	does not assert the cache of the second event
+cache_notifier_impl_test::test_notify_transaction_registered	ported	CacheNotifierImplTest#testNotifyTransactionRegistered	-
+ch_murmur::murmur_hash3_and_partitioner_match_java	own	-	-
+ch_murmur::segment_size_and_end_hashes	own	-	-
+ch_replicated::invalid_replicated_capacity_factor_is_rejected	own	-	-
+ch_replicated::members_without_state_are_the_zero_capacity_and_new_members	own	-	-
+ch_replicated::rch_bytes_match_java_for_create_update_and_union	own	-	-
+ch_replicated_factory_test::sync_replicated_factory_keeps_every_segment_owned_through_the_same_walk	adapted	ReplicatedConsistentHashFactoryTest#test1	uses the sync replicated factory and drops the even primary distribution assertion
+ch_replicated_factory_test::test1_even_distribution_after_membership_changes	ported	ReplicatedConsistentHashFactoryTest#test1	-
+ch_sync_consistent_hash::create_update_members_and_rebalance_match_java	own	-	-
+ch_sync_consistent_hash::invalid_capacity_factors_are_rejected_like_upstream	own	-	-
+cluster_cache_status::a_confirmation_without_a_rebalance_in_progress_is_an_error	own	-	-
+cluster_cache_status::a_joiner_with_persistent_state_is_refused_on_a_cluster_without_state	own	-	-
+cluster_cache_status::a_merge_leaves_the_availability_mode_null_for_the_rebalance_that_follows	own	-	-
+cluster_cache_status::a_repeated_join_answers_with_the_current_status_and_changes_nothing	own	-	-
+cluster_cache_status::test_queue_rebalance_single_node	adapted	ClusterCacheStatusTest#testQueueRebalanceSingleNode	REPL_SYNC with 256 segments instead of DIST_SYNC, and some broadcast verifications are omitted
+cluster_cache_status::the_four_phases_raise_the_topology_id_each_step	own	-	-
+cluster_cache_status::the_last_member_leaving_removes_the_cache_status	own	-	-
+cluster_listener_expiration_test::a_remove_expired_for_an_entry_that_changed_is_not_applied	own	-	-
+cluster_listener_expiration_test::expiring_a_missing_entry_raises_nothing	own	-	-
+cluster_listener_expiration_test::test_all_expire	ported	AbstractClusterListenerTest#testAllExpire	-
+cluster_listener_expiration_test::test_expiration_metadata_filter_not_owner	ported	AbstractClusterListenerTest#testExpirationMetadataFilterNotOwner	-
+cluster_listener_expiration_test::test_listener_on_backup_owner_node_backup_read	ported	AbstractClusterListenerTest#testListenerOnBackupOwnerNodeBackupRead	-
+cluster_listener_expiration_test::test_listener_on_backup_owner_node_primary_read	ported	AbstractClusterListenerTest#testListenerOnBackupOwnerNodePrimaryRead	-
+cluster_listener_expiration_test::test_listener_on_primary_node_read_backup	ported	AbstractClusterListenerTest#testListenerOnPrimaryNodeReadBackup	-
+cluster_listener_expiration_test::test_listener_on_primary_node_read_primary	ported	AbstractClusterListenerTest#testListenerOnPrimaryNodeReadPrimary	-
+cluster_listener_expiration_test::test_metadata_expiration_converter_success_not_owner	ported	AbstractClusterListenerTest#testMetadataExpirationConverterSuccessNotOwner	-
+cluster_listener_expiration_test::test_simple_expiration_converter_not_owner	ported	AbstractClusterListenerTest#testSimpleExpirationConverterNotOwner	-
+cluster_listener_expiration_test::test_simple_expiration_filter_not_owner	ported	AbstractClusterListenerTest#testSimpleExpirationFilterNotOwner	-
+cluster_listener_expiration_test::the_primary_accepts_a_peers_expiration_within_the_clock_buffer_only	own	-	-
+cluster_listener_repl_test::a_cluster_listener_fires_for_local_writes_and_incoming_backup_writes	own	-	-
+cluster_listener_repl_test::a_cluster_listener_sees_only_its_own_cache	own	-	-
+cluster_listener_repl_test::clear_fires_one_removal_per_entry_on_each_node	own	-	-
+cluster_listener_repl_test::include_current_state_is_refused_not_silently_ignored	own	-	-
+cluster_listener_repl_test::remove_of_a_missing_key_raises_nothing_and_remove_raises_a_post_removal	own	-	-
+cluster_listener_repl_test::test_cache_event_filter_converter	ported	AbstractClusterListenerTest#testCacheEventFilterConverter	-
+cluster_listener_repl_test::test_cluster_listener_node_goes_down	ported	AbstractClusterListenerTest#testClusterListenerNodeGoesDown	-
+cluster_listener_repl_test::test_cluster_listener_removed_with_multiple_installed_on_same_node	ported	AbstractClusterListenerTest#testClusterListenerRemovedWithMultipleInstalledOnSameNode	-
+cluster_listener_repl_test::test_create_from_non_owner_with_listener_as_backup_owner	ported	AbstractClusterListenerTest#testCreateFromNonOwnerWithListenerAsBackupOwner	-
+cluster_listener_repl_test::test_create_from_non_owner_with_listener_not_owner	ported	AbstractClusterListenerTest#testCreateFromNonOwnerWithListenerNotOwner	-
+cluster_listener_repl_test::test_local_node_non_owner_and_cluster_listener	ported	AbstractClusterListenerTest#testLocalNodeNonOwnerAndClusterListener	-
+cluster_listener_repl_test::test_local_node_owner_and_cluster_listener	ported	AbstractClusterListenerTest#testLocalNodeOwnerAndClusterListener	-
+cluster_listener_repl_test::test_member_leaves_that_cluster_listener_not_notified	ported	AbstractClusterListenerTest#testMemberLeavesThatClusterListenerNotNotified	-
+cluster_listener_repl_test::test_metadata_converter_no_pass_return_null_local_only	ported	AbstractClusterListenerTest#testMetadataConverterNoPassReturnNullLocalOnly	-
+cluster_listener_repl_test::test_metadata_converter_no_pass_return_null_not_owner	ported	AbstractClusterListenerTest#testMetadataConverterNoPassReturnNullNotOwner	-
+cluster_listener_repl_test::test_metadata_converter_no_pass_return_original_local_only	ported	AbstractClusterListenerTest#testMetadataConverterNoPassReturnOriginalLocalOnly	-
+cluster_listener_repl_test::test_metadata_converter_no_pass_return_original_not_owner	ported	AbstractClusterListenerTest#testMetadataConverterNoPassReturnOriginalNotOwner	-
+cluster_listener_repl_test::test_metadata_converter_success_local_only	ported	AbstractClusterListenerTest#testMetadataConverterSuccessLocalOnly	-
+cluster_listener_repl_test::test_metadata_converter_success_not_owner	ported	AbstractClusterListenerTest#testMetadataConverterSuccessNotOwner	-
+cluster_listener_repl_test::test_metadata_filter_local_only	ported	AbstractClusterListenerTest#testMetadataFilterLocalOnly	-
+cluster_listener_repl_test::test_metadata_filter_not_owner	ported	AbstractClusterListenerTest#testMetadataFilterNotOwner	-
+cluster_listener_repl_test::test_node_comes_up_with_cluster_listener_already_installed	ported	AbstractClusterListenerTest#testNodeComesUpWithClusterListenerAlreadyInstalled	-
+cluster_listener_repl_test::test_node_comes_up_with_cluster_listener_already_installed_filter_and_converter	ported	AbstractClusterListenerTest#testNodeComesUpWithClusterListenerAlreadyInstalledFilterAndConverter	-
+cluster_listener_repl_test::test_previous_value_converter_event_raised_backup_owner_node	adapted	AbstractClusterListenerTest#testPreviousValueConverterEventRaisedBackupOwnerNode	uses a different new lifespan value in the converted result
+cluster_listener_repl_test::test_previous_value_converter_event_raised_local_node	ported	AbstractClusterListenerTest#testPreviousValueConverterEventRaisedLocalNode	-
+cluster_listener_repl_test::test_previous_value_converter_event_raised_non_owner_node	ported	AbstractClusterListenerTest#testPreviousValueConverterEventRaisedNonOwnerNode	-
+cluster_listener_repl_test::test_previous_value_filter_event_raised_backup_owner_node	ported	AbstractClusterListenerTest#testPreviousValueFilterEventRaisedBackupOwnerNode	-
+cluster_listener_repl_test::test_previous_value_filter_event_raised_local_node	ported	AbstractClusterListenerTest#testPreviousValueFilterEventRaisedLocalNode	-
+cluster_listener_repl_test::test_previous_value_filter_event_raised_non_owner_node	ported	AbstractClusterListenerTest#testPreviousValueFilterEventRaisedNonOwnerNode	-
+cluster_listener_repl_test::test_simple_cluster_listener_removed	ported	AbstractClusterListenerTest#testSimpleClusterListenerRemoved	-
+cluster_listener_repl_test::test_simple_converter_local_only	ported	AbstractClusterListenerTest#testSimpleConverterLocalOnly	-
+cluster_listener_repl_test::test_simple_converter_not_owner	ported	AbstractClusterListenerTest#testSimpleConverterNotOwner	-
+cluster_listener_repl_test::test_simple_filter_local_only	ported	AbstractClusterListenerTest#testSimpleFilterLocalOnly	-
+cluster_listener_repl_test::test_simple_filter_not_owner	ported	AbstractClusterListenerTest#testSimpleFilterNotOwner	-
+cluster_listener_retry_test::test_primary_owner_goes_down_after_backup_raises_event	ported	ClusterListenerReplTest#testPrimaryOwnerGoesDownAfterBackupRaisesEvent	-
+cluster_listener_retry_test::test_primary_owner_goes_down_after_sending_event	ported	AbstractClusterListenerNonTxTest#testPrimaryOwnerGoesDownAfterSendingEvent	-
+cluster_listener_retry_test::test_primary_owner_goes_down_before_backup_raises_event	ported	ClusterListenerReplTest#testPrimaryOwnerGoesDownBeforeBackupRaisesEvent	-
+cluster_topology_manager_impl::test_cluster_startup_with_2_nodes	adapted	ClusterTopologyManagerImplTest#testClusterStartupWith2Nodes	real local topology manager, checked at fewer points than the upstream mock
+cluster_topology_manager_impl::test_coordinator_lost_during_rebalance	adapted	ClusterTopologyManagerImplTest#testCoordinatorLostDuringRebalance	real local topology manager, checked at fewer points than the upstream mock
+commit_manager_test::a_normal_write_wins_over_a_later_state_transfer_entry_of_the_same_key	own	-	-
+commit_manager_test::only_clear_segment_if_no_xsite_st	ported	CommitManagerTest#onlyClearSegmentIfNoXSiteST	-
+commit_manager_test::should_commit_entries_for_segment	ported	CommitManagerTest#shouldCommitEntriesForSegment	-
+commit_manager_test::should_track_and_stop_tracking	ported	CommitManagerTest#shouldStartAndStopTrackingCorrectly	-
+commit_manager_test::state_transfer_entries_are_dropped_when_nothing_is_tracked	own	-	-
+conditional_operations_concurrent_test::test_conditional_remove	adapted	ConditionalOperationsConcurrentTest#testConditionalRemove	runs REPL_SYNC where upstream uses DIST_SYNC, with an extra three-node run
+conditional_operations_concurrent_test::test_put_if_absent	adapted	ConditionalOperationsConcurrentTest#testPutIfAbsent	runs REPL_SYNC where upstream uses DIST_SYNC, with an extra three-node run
+conditional_operations_concurrent_test::test_replace	adapted	ConditionalOperationsConcurrentTest#testReplace	runs REPL_SYNC where upstream uses DIST_SYNC, with an extra three-node run
+expiry_wire::a_max_idle_expiration_has_no_lifespan	own	-	-
+expiry_wire::a_versioned_user_value_is_carried_as_is	own	-	-
+expiry_wire::every_expiry_vector_decodes_and_reencodes_byte_for_byte	own	-	-
+expiry_wire::flags_of_a_plain_removal_have_no_zero_lock_bit	own	-	-
+expiry_wire::lifespan_expiration_matches_java	own	-	-
+expiry_wire::the_matcher_is_fixed_and_not_serialized	own	-	-
+lib::cache::versioned::tests::a_captured_integer_nests_in_a_versioned_wrapper	own	-	-
+lib::cache::versioned::tests::an_integer_encodes_as_the_jdk_writes_it	own	-	-
+lib::ch::java_util::tests::binary_search_matches_java	own	-	-
+lib::ch::java_util::tests::pq_polls_in_order_with_stable_heap_ties	own	-	-
+lib::factories::global_component_registry::tests::a_local_non_clustered_manager_registers_config_without_cluster_attributes	own	-	-
+lib::factories::global_component_registry::tests::starting_connects_the_channel_and_registers_org_infinispan_config	own	-	-
+lib::factories::global_configuration_manager::tests::starting_registers_org_infinispan_config_with_cluster_attributes_on_a_clustered_manager	own	-	-
+lib::factories::global_configuration_manager::tests::starting_twice_is_idempotent	own	-	-
+lib::factories::internal_cache_registry::tests::a_global_cache_on_a_clustered_manager_gets_repl_sync_and_state_transfer	own	-	-
+lib::factories::internal_cache_registry::tests::a_global_cache_on_a_local_manager_gets_no_cluster_attributes	own	-	-
+lib::factories::internal_cache_registry::tests::internal_cache_names_lists_every_registered_name_sorted	own	-	-
+lib::factories::internal_cache_registry::tests::registering_the_same_name_twice_with_exclusive_errors	own	-	-
+lib::factories::internal_cache_registry::tests::registering_the_same_name_twice_without_exclusive_is_a_silent_no_op	own	-	-
+lib::marshall::allow_list::tests::should_allow_and_reject_via_marshal_round_trip	own	-	-
+lib::marshall::allow_list::tests::should_allow_byte_array	own	-	-
+lib::marshall::allow_list::tests::should_allow_expectation	own	-	-
+lib::marshall::allow_list::tests::should_allow_expectation_entry	own	-	-
+lib::marshall::allow_list::tests::should_allow_http_request	own	-	-
+lib::marshall::allow_list::tests::should_allow_jackson_object_node	own	-	-
+lib::marshall::allow_list::tests::should_allow_java_lang_string	own	-	-
+lib::marshall::allow_list::tests::should_allow_java_util_hash_map	own	-	-
+lib::marshall::allow_list::tests::should_allow_versioned_wrapper	own	-	-
+lib::marshall::allow_list::tests::should_reject_apache_commons_collections	own	-	-
+lib::marshall::allow_list::tests::should_reject_java_rmi_types	own	-	-
+lib::marshall::allow_list::tests::should_reject_javax_naming_context	own	-	-
+lib::marshall::allow_list::tests::should_reject_random_unknown_gadget_class	own	-	-
+lib::marshall::allow_list::tests::should_reject_spring_framework_types	own	-	-
+lib::marshall::global::tests::a_null_element_disqualifies_the_single_type_optimisation	adapted	VersionAwareMarshallerTest#testArrays	only the String array with a null element, through the array codec without a cache manager
+lib::marshall::global::tests::all_null_array_round_trips	adapted	VersionAwareMarshallerTest#testArrays	only the all-null case, through the array codec without a cache manager
+lib::marshall::global::tests::empty_array_round_trips	adapted	VersionAwareMarshallerTest#testArrays	only the empty-array case, through the array codec without a cache manager
+lib::marshall::global::tests::heterogeneous_array_round_trips	adapted	VersionAwareMarshallerTest#testArrays	one mixed String, Integer and null array instead of the upstream POJO arrays
+lib::marshall::global::tests::null_round_trips	own	-	-
+lib::marshall::global::tests::primitive_round_trips	own	-	-
+lib::marshall::global::tests::single_type_integer_array_round_trips	adapted	VersionAwareMarshallerTest#testLongArrays	one array of 300 Integers instead of null and filled String arrays at several length boundaries
+lib::marshall::global::tests::single_type_string_array_round_trips	adapted	VersionAwareMarshallerTest#testArrays	only the all-String case, through the array codec without a cache manager
+lib::marshall::global::tests::unregistered_type_byte_is_an_error_not_a_panic	own	-	-
+lib::marshall::java_serial::tests::blob_round_trips_byte_exact	own	-	-
+lib::marshall::java_serial::tests::boxed_long_and_integer_round_trip_byte_exact	own	-	-
+lib::marshall::java_serial::tests::eof_and_malformed_input_are_reported_not_panicked	own	-	-
+lib::marshall::java_serial::tests::expectation_entry_stand_in_round_trips_byte_exact	own	-	-
+lib::marshall::java_serial::tests::handle_back_references_round_trip_byte_exact	own	-	-
+lib::marshall::java_serial::tests::node_serialization_round_trips_byte_exact	own	-	-
+lib::marshall::java_serial::tests::should_marshal_and_unmarshal_allowed_type	own	-	-
+lib::marshall::java_serial::tests::should_reject_disallowed_type_during_deserialization	adapted	JavaSerializationMarshallerTest#testCustomClassAndArray	only the blocked read, with a different class and no read after allowing it
+lib::marshall::java_serial::tests::string_value_back_reference_encodes_byte_exact_via_same_as	own	-	-
+lib::marshall::java_serial::tests::string_vectors_round_trip_byte_exact	own	-	-
+lib::marshall::java_serial::tests::versioned_wrapper_round_trips_byte_exact	own	-	-
+lib::marshall::java_serial::tests::write_side_reuses_class_descriptor_and_produces_a_reference	own	-	-
+lib::marshall::lambda::tests::round_trips	own	-	-
+lib::marshall::lambda::tests::round_trips_with_no_captured_args	own	-	-
+lib::marshall::lambda::tests::round_trips_with_null_captured_arg	own	-	-
+lib::marshall::marshall_util::tests::matches_real_java_vectors	own	-	-
+lib::marshall::marshall_util::tests::round_trip_property	adapted	MarshallUtilTest#testPositiveRange	fixed sample of values and no encoded byte count assertions
+lib::marshall::marshall_util::tests::string_uuid_enum_round_trip	adapted	MarshallUtilTest#testEnum,MarshallUtilTest#testUUID	one value and null each, UUID only with the null check, plus strings
+lib::marshall::marshall_util::tests::unmarshall_matches_real_java_vectors_for_non_negative_inputs	own	-	-
+lib::marshall::primitives::tests::eof_is_reported_not_panicked	own	-	-
+lib::marshall::primitives::tests::primitive_dispatch_matches_real_java_vectors	adapted	PrimitivesTest#testReadAndWrite	other sample values, also compared with recorded Java bytes, no unknown-primitive error assertion
+lib::marshall::primitives::tests::raw_writes_match_real_java_vectors	own	-	-
+lib::marshall::primitives::tests::round_trip_property_all_scalar_writers	own	-	-
+lib::marshall::primitives::tests::string_encoding_matches_real_java_vectors	own	-	-
+lib::marshall::wrapped_message::tests::matches_the_worked_hex_example_structure	own	-	-
+lib::marshall::wrapped_message::tests::rejects_a_wrapped_message_with_a_different_type_id	own	-	-
+lib::marshall::wrapped_message::tests::round_trips_a_real_java_serial_payload	own	-	-
+lib::remoting::dispatch::tests::a_non_null_response_buffer_is_kept_opaque	own	-	-
+lib::remoting::dispatch::tests::a_request_before_start_answers_cache_not_found	own	-	-
+lib::remoting::dispatch::tests::a_request_from_a_peer_is_invoked_with_a_reply_expected	own	-	-
+lib::remoting::dispatch::tests::a_request_from_self_is_dropped	own	-	-
+lib::remoting::dispatch::tests::a_response_buffer_that_unmarshals_to_null_is_successful_empty	own	-	-
+lib::remoting::dispatch::tests::a_response_buffer_with_an_unsupported_tag_is_kept_opaque_not_an_error	own	-	-
+lib::remoting::dispatch::tests::a_response_or_single_message_before_start_is_dropped_silently	own	-	-
+lib::remoting::dispatch::tests::a_single_message_from_a_peer_is_invoked_with_no_reply_expected	own	-	-
+lib::remoting::dispatch::tests::a_zero_length_response_buffer_is_cache_not_found	own	-	-
+lib::remoting::dispatch::tests::dispatch_via_on_message_for_a_response_reuses_classify	own	-	-
+lib::remoting::request_correlator::tests::cancel_removes_a_pending_waiter_without_completing_it	own	-	-
+lib::remoting::request_correlator::tests::completing_a_pending_request_resolves_its_receiver	own	-	-
+lib::remoting::request_correlator::tests::completing_an_unknown_request_id_does_nothing	own	-	-
+lib::remoting::request_correlator::tests::deliver_order_encodes_and_decodes_symmetrically	own	-	-
+lib::remoting::request_correlator::tests::registered_ids_are_distinct_and_monotonic	own	-	-
+lib::remoting::request_correlator::tests::request_flags_match_upstreams_three_constants	own	-	-
+lib::remoting::transport::tests::a_correlated_request_is_answered_and_completes_the_callers_future	own	-	-
+lib::remoting::transport::tests::a_correlated_request_sent_to_self_is_dropped_not_invoked_or_answered	own	-	-
+lib::remoting::transport::tests::a_fire_and_forget_message_sent_to_self_is_not_delivered	own	-	-
+lib::remoting::transport::tests::a_request_before_start_answers_cache_not_found_over_the_real_channel	own	-	-
+lib::remoting::transport::tests::fire_and_forget_arrives_with_the_real_payload_bytes	own	-	-
+lib::remoting::transport::tests::request_and_reply_flags_match_upstreams_constants_on_the_wire	own	-	-
+listener_registration_test::clustered_listener_is_forced_to_post_observation	own	-	-
+listener_registration_test::clustered_listener_never_registers_the_evicted_handler	own	-	-
+listener_registration_test::clustered_listener_observing_only_pre_is_refused	own	-	-
+listener_registration_test::clustered_listener_on_a_primary_only_cache_is_not_ported	own	-	-
+listener_registration_test::clustered_listener_on_an_invalidation_cache_is_refused	own	-	-
+listener_registration_test::clustered_listener_only_evicted_handler_registers_nothing	own	-	-
+listener_registration_test::clustered_listener_skips_validation_of_a_disallowed_annotation	own	-	-
+listener_registration_test::local_listener_keeps_the_evicted_handler	own	-	-
+listener_registration_test::remove_listener_validates_the_class_and_removes_every_invocation	own	-	-
+listener_registration_test::replicated_cache_with_capacity_has_local_cluster_listeners	own	-	-
+listener_registration_test::test_cache_listener_no_methods	ported	ListenerRegistrationTest#testCacheListenerNoMethods	-
+listener_registration_test::test_control	ported	ListenerRegistrationTest#testControl	-
+listener_registration_test::test_incorrect_method_signature1	ported	ListenerRegistrationTest#testIncorrectMethodSignature1	-
+listener_registration_test::test_incorrect_method_signature2	ported	ListenerRegistrationTest#testIncorrectMethodSignature2	-
+listener_registration_test::test_incorrect_method_signature3	ported	ListenerRegistrationTest#testIncorrectMethodSignature3	-
+listener_registration_test::test_multiple_annotations_one_method	ported	ListenerRegistrationTest#testMultipleAnnotationsOneMethod	-
+listener_registration_test::test_multiple_methods	ported	ListenerRegistrationTest#testMultipleMethods	-
+listener_registration_test::test_multiple_methods_one_annotation	ported	ListenerRegistrationTest#testMultipleMethodsOneAnnotation	-
+listener_registration_test::test_non_annotated_listener	ported	ListenerRegistrationTest#testNonAnnotatedListener	-
+listener_registration_test::test_non_public_listener	ported	ListenerRegistrationTest#testNonPublicListener	-
+listener_registration_test::test_non_public_listener_method	ported	ListenerRegistrationTest#testNonPublicListenerMethod	-
+listener_registration_test::test_non_void_return_type_method	ported	ListenerRegistrationTest#testNonVoidReturnTypeMethod	-
+listener_registration_test::test_partly_unassignable_method_signature	ported	ListenerRegistrationTest#testPartlyUnassignableMethodSignature	-
+listener_registration_test::test_unassignable_method_signature	ported	ListenerRegistrationTest#testUnassignableMethodSignature	-
+operations_during_state_transfer_test::test_get	adapted	OperationsDuringStateTransferTest#testGet	only the non-transactional REPL_SYNC instance, default segment count, held by a pipeline hook instead of an interceptor
+operations_during_state_transfer_test::test_put	adapted	OperationsDuringStateTransferTest#testPut	only the non-transactional REPL_SYNC instance, default segment count, held by a pipeline hook instead of an interceptor
+operations_during_state_transfer_test::test_remove	adapted	OperationsDuringStateTransferTest#testRemove	only the non-transactional REPL_SYNC instance, default segment count, held by a pipeline hook instead of an interceptor
+operations_during_state_transfer_test::test_replace	adapted	OperationsDuringStateTransferTest#testReplace	only the non-transactional REPL_SYNC instance, default segment count, held by a pipeline hook instead of an interceptor
+primitives_test::an_array_length_the_buffer_cannot_hold_is_an_error_not_an_allocation	own	-	-
+primitives_test::an_unknown_primitive_sub_id_is_refused	own	-	-
+primitives_test::read_and_write_every_primitive_type	adapted	PrimitivesTest#testReadAndWrite	no unknown-primitive write error assertion, since the value type is closed
+repl_command_retry_test::test_retry_after_join_non_transactional	ported	ReplCommandRetryTest#testRetryAfterJoinNonTransactional	-
+repl_write_path::clear_from_any_node_empties_every_node	own	-	-
+repl_write_path::compute_with_the_mockserver_lambda_increments_the_version_everywhere	own	-	-
+repl_write_path::flow::a_failed_conditional_write_is_not_broadcast_and_answers_unsuccessful	own	-	-
+repl_write_path::flow::a_non_primary_originator_forwards_then_the_primary_broadcasts_to_everyone_else	own	-	-
+repl_write_path::flow::a_primary_originator_sends_only_the_backup_broadcast	own	-	-
+repl_write_path::flow::clear_is_broadcast_by_the_originator_without_a_primary	own	-	-
+repl_write_path::java_peer::a_java_primary_command_is_answered_like_java_answers	own	-	-
+repl_write_path::java_peer::a_rust_backup_re_executes_a_java_put_compute_replace_and_remove	own	-	-
+repl_write_path::put_from_every_node_reaches_every_node	own	-	-
+repl_write_path::put_if_absent_returns_the_existing_value_and_keeps_it	own	-	-
+repl_write_path::reads_are_local_and_streams_cover_the_whole_cache	own	-	-
+repl_write_path::remove_and_conditional_remove	own	-	-
+repl_write_path::replace_is_a_compare_and_set_on_version_and_value	own	-	-
+repl_write_path::replace_of_a_missing_key_does_nothing	own	-	-
+replicated_api_test::put	adapted	ReplicatedAPITest#put	non-transactional cache where upstream is transactional; the putAll half is omitted
+replicated_api_test::remove	adapted	ReplicatedAPITest#remove	non-transactional cache where upstream is transactional
+replicated_api_test::test_clear	adapted	ReplicatedAPITest#testClear	non-transactional cache where upstream is transactional
+replicated_api_test::test_evict_is_node_local	own	-	-
+replicated_api_test::test_local_only_clear	adapted	ReplicatedAPITest#testLocalOnlyClear	non-transactional cache where upstream is transactional
+replicated_api_test::test_put_if_absent	adapted	ReplicatedAPITest#testPutIfAbsent	non-transactional cache where upstream is transactional
+replicated_api_test::test_remove_if_present	adapted	ReplicatedAPITest#testRemoveIfPresent	non-transactional cache where upstream is transactional
+replicated_api_test::test_replace	adapted	ReplicatedAPITest#testReplace	non-transactional cache where upstream is transactional
+replicated_api_test::test_replace_with_old_val	adapted	ReplicatedAPITest#testReplaceWithOldVal	non-transactional cache where upstream is transactional
+replication_exception_test::test_lock_acquisition_timeout	adapted	ReplicationExceptionTest#testLockAcquisitionTimeout	the key lock is held directly instead of by a prepared transaction
+replication_exception_test::test_sync_repl_timeout	adapted	ReplicationExceptionTest#testSyncReplTimeout	non-transactional cache; the delay is injected in the transport
+state_consumer_test::state_of_an_old_rebalance_is_discarded_and_tracking_stops_with_the_transfer	own	-	-
+state_consumer_test::test_cluster_recover_during_state_transfer	adapted	StateConsumerTest#testClusterRecoverDuringStateTransfer	REPL_SYNC with the consumer as a joiner instead of DIST_SYNC
+state_consumer_test::test_join_during_state_transfer	adapted	StateConsumerTest#testJoinDuringStateTransfer	REPL_SYNC with the consumer as a joiner instead of DIST_SYNC
+state_provider_test::test1	adapted	StateProviderTest#test1	REPL_SYNC instead of DIST_SYNC, without the transaction assertions
+state_provider_test::test2	adapted	StateProviderTest#test2	REPL_SYNC instead of DIST_SYNC, without the transaction assertions
+state_transfer_functional_test::test_concurrent_state_transfer	adapted	StateTransferFunctionalTest#testConcurrentStateTransfer	non-transactional REPL_SYNC cache instead of the pessimistic transactional one, with the transfer delayed by an RPC interceptor
+state_transfer_functional_test::test_initial_state_transfer	adapted	StateTransferFunctionalTest#testInitialStateTransfer	non-transactional REPL_SYNC cache instead of the pessimistic transactional one
+state_transfer_functional_test::test_initial_state_transfer_after_restart	adapted	StateTransferFunctionalTest#testInitialStateTransferAfterRestart	non-transactional REPL_SYNC cache instead of the pessimistic transactional one
+state_transfer_functional_test::test_initial_state_transfer_cache_not_present	adapted	StateTransferFunctionalTest#testInitialStateTransferCacheNotPresent	non-transactional REPL_SYNC cache instead of the pessimistic transactional one
+state_transfer_functional_test::test_st_with_third_writing_non_tx_cache	adapted	StateTransferFunctionalTest#testSTWithThirdWritingNonTxCache	non-transactional REPL_SYNC cache instead of the pessimistic transactional one, with the transfer delayed by an RPC interceptor
+state_transfer_functional_test::test_st_with_writing_non_tx_thread	adapted	StateTransferFunctionalTest#testSTWithWritingNonTxThread	non-transactional REPL_SYNC cache instead of the pessimistic transactional one, with the transfer delayed by an RPC interceptor
+state_transfer_functional_test::test_state_transfer_exception	adapted	StateTransferFunctionalTest#testStateTransferException	non-transactional REPL_SYNC cache instead of the pessimistic transactional one, and the timeout forced by delaying the state response instead of blocking the rebalance
+state_transfer_join::a_late_joiner_holds_what_the_members_hold_and_saw_no_events	own	-	-
+state_transfer_join::the_joiner_requests_all_256_segments_and_every_segment_ends_with_a_last_chunk	own	-	-
+state_transfer_wire::a_real_joiner_stores_the_class_the_provider_has	own	-	-
+state_transfer_wire::chunk_of_two_immortal_entries_is_built_identically	own	-	-
+state_transfer_wire::every_command_vector_decodes_and_reencodes_except_the_two_class_variants	own	-	-
+state_transfer_wire::every_entry_kind_keeps_its_timestamps_and_expiry	own	-	-
+state_transfer_wire::several_segments_keep_the_hash_map_order_java_wrote	own	-	-
+state_transfer_wire::start_and_cancel_segments	own	-	-
+sync_cache_listener_test::simple_replication_test	adapted	SyncCacheListenerTest#simpleReplicationTest	no transaction
+sync_cache_listener_test::test_remote_cache_listener	adapted	SyncCacheListenerTest#testRemoteCacheListener	non-transactional cache with an extra overwrite; checks the observed event kinds
+sync_cache_listener_test::test_sync_repl	adapted	SyncCacheListenerTest#testSyncRepl	non-transactional cache; a second put fires the listener and its read is checked
+sync_cache_listener_test::test_sync_repl_map	adapted	SyncCacheListenerTest#testSyncReplMap	non-transactional cache
+sync_locking_test::test_concurrent_non_tx_locking	adapted	SyncLockingTest#testConcurrentNonTxLocking	the blocking lock is taken directly on the primary instead of inside a transaction
+sync_locking_test::test_locks_released_with_no_mods	adapted	SyncLockingTest#testLocksReleasedWithNoMods	no transaction or explicit lock
+sync_locking_test::test_locks_released_without_explicit_unlock	adapted	SyncLockingTest#testLocksReleasedWithoutExplicitUnlock	single non-transactional writes; no explicit lock, commit or rollback
+sync_locking_test::test_replace_non_existent_key	adapted	SyncLockingTest#testReplaceNonExistentKey	no transaction or explicit lock
+sync_repl_test::sync_put_is_a_synchronous_broadcast	adapted	SyncReplTest#testMixingSyncAndAsyncOnSameTransport	only the synchronous half, checked on the wire instead of a transport mock
+sync_repl_test::test_basic_operation	ported	SyncReplTest#testBasicOperation	-
+sync_repl_test::test_multiple_caches_on_shared_transport	ported	SyncReplTest#testMultpleCachesOnSharedTransport	-
+sync_repl_test::test_replicate_to_non_existent_cache	ported	SyncReplTest#testReplicateToNonExistentCache	-
+topology_cluster::test_abrupt_leave_after_get_status	adapted	ClusterTopologyManagerTest#testAbruptLeaveAfterGetStatus	REPL_SYNC instead of transactional DIST_SYNC, on an in-memory cluster
+topology_cluster::test_cluster_recovery_after_coord_leave	adapted	ClusterTopologyManagerTest#testClusterRecoveryAfterCoordLeave	REPL_SYNC instead of transactional DIST_SYNC, on an in-memory cluster
+topology_cluster::test_cluster_recovery_after_split_and_coord_leave	adapted	ClusterTopologyManagerTest#testClusterRecoveryAfterSplitAndCoordLeave	REPL_SYNC instead of transactional DIST_SYNC, on an in-memory cluster
+topology_cluster::test_cluster_recovery_after_three_way_split	adapted	ClusterTopologyManagerTest#testClusterRecoveryAfterThreeWaySplit	REPL_SYNC instead of transactional DIST_SYNC, on an in-memory cluster
+topology_cluster::test_cluster_recovery_with_rebalance	adapted	ClusterTopologyManagerTest#testClusterRecoveryWithRebalance	REPL_SYNC instead of transactional DIST_SYNC, on an in-memory cluster
+topology_cluster::test_delay_join_response_after_rebalance_start	adapted	TopologyUnorderedJoinTest#testDelayJoinResponseAfterRebalanceStart	REPL_SYNC instead of DIST_SYNC, with ownership assertions instead of data assertions
+topology_cluster::test_node_abrupt_leave	adapted	ClusterTopologyManagerTest#testNodeAbruptLeave	REPL_SYNC instead of transactional DIST_SYNC, on an in-memory cluster
+topology_cluster::test_sequence1	adapted	ConcurrentStartWithReplTest#testSequence1	the second cache is REPL_SYNC instead of DIST_SYNC, with topology assertions instead of data assertions
+topology_cluster::test_sequence2	adapted	ConcurrentStartWithReplTest#testSequence2	the second cache is REPL_SYNC instead of DIST_SYNC, with topology assertions instead of data assertions
+topology_cluster::test_sequence3	adapted	ConcurrentStartWithReplTest#testSequence3	the second cache is REPL_SYNC instead of DIST_SYNC, with topology assertions instead of data assertions
+topology_cluster::test_sequence4	adapted	ConcurrentStartWithReplTest#testSequence4	the second cache is REPL_SYNC instead of DIST_SYNC, with topology assertions instead of data assertions
+topology_cluster::test_split_and_merge0	adapted	ThreeNodesReplicatedSplitAndMergeTest#testSplitAndMerge0	availability is preferred so no partition degrades, with ownership assertions instead of data assertions
+topology_cluster::test_split_and_merge1	adapted	ThreeNodesReplicatedSplitAndMergeTest#testSplitAndMerge1	availability is preferred so no partition degrades, with ownership assertions instead of data assertions
+topology_cluster::test_split_and_merge2	adapted	ThreeNodesReplicatedSplitAndMergeTest#testSplitAndMerge2	availability is preferred so no partition degrades, with ownership assertions instead of data assertions
+topology_java_interop::java_coordinator_rust_joiner	own	-	-
+topology_java_interop::rust_coordinator_java_joiner	own	-	-
+topology_jgroups::a_joiner_goes_through_the_four_phases_with_the_coordinator	own	-	-
+topology_jgroups::a_new_coordinator_recovers_the_cache_status_when_the_old_one_leaves	own	-	-
+topology_wire::cache_join_info_matches_java	own	-	-
+topology_wire::cache_topology_matches_java_in_every_phase_and_round_trips	own	-	-
+topology_wire::commands_match_java_and_round_trip	own	-	-
+topology_wire::responses_match_java_and_round_trip	own	-	-
+write_commands_wire::blob_and_plain_string_values_round_trip	own	-	-
+write_commands_wire::clustered_get_matches_java	own	-	-
+write_commands_wire::compute_command_with_the_mockserver_lambda_matches_java	own	-	-
+write_commands_wire::every_command_vector_decodes_and_reencodes_byte_for_byte	own	-	-
+write_commands_wire::put_commands_match_java	own	-	-
+write_commands_wire::replace_remove_and_clear_match_java	own	-	-
+write_commands_wire::the_compute_lambda_captured_from_the_mixed_cluster_wire_matches_both_encoders	own	-	-
+write_commands_wire::the_compute_lambda_runs_its_rust_equivalent	own	-	-
+write_commands_wire::write_responses_match_java	own	-	-
