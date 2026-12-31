@@ -1,0 +1,18 @@
+# Recorded by upstream-tools/protostream-vectors from ProtoStream 5.0.14.Final. Do not edit.
+empty	-	-
+varint	08ac02	08ac02
+negative_varint	08ffffffffffffffffff01	08ffffffffffffffffff01
+non_canonical_varint	088100	0801
+sorted_by_tag	280110020803	080310022801
+repeated_keeps_order	080510010803	080508031001
+same_number_two_wire_types	0a01610801	08010a0161
+fixed	0d01020304110102030405060708	0d01020304110102030405060708
+bytes	1a001a03616263	1a001a03616263
+group	0b100208010c	0b080110020c
+empty_group	0b0c	0b0c
+nested_group	130b18010c14	130b18010c14
+stops_at_stray_end_group	08010c1002	0801
+unclosed_group	0b0801	ERR:MalformedProtobufException
+truncated	0a05	ERR:MalformedProtobufException
+tag_top_bit_rejected	0801808080800802	ERR:MalformedProtobufException
+sign_extended_tag_sorts_first	0801f8ffffffffffffffff0103	f8ffffff0f030801

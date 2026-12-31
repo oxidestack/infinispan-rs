@@ -81,6 +81,7 @@ pub mod commands;
 pub mod factories;
 pub mod marshall;
 pub mod notify;
+pub mod protostream;
 pub mod remoting;
 pub mod statetransfer;
 pub mod topology;

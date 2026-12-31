@@ -1,0 +1,159 @@
+// File name: common-java-types.proto
+// Generated from : common-java-types.proto
+syntax = "proto2";
+package org.infinispan.protostream.commons;
+
+
+
+message OffsetTime {
+   
+   optional LocalTime localTime = 1;
+   
+   optional ZoneOffset offset = 2;
+}
+
+
+message Period {
+   
+   optional int32 years = 1;
+   
+   optional int32 months = 2;
+   
+   optional int32 days = 3;
+}
+
+
+enum Month {
+   
+   JANUARY = 0;
+   
+   FEBRUARY = 1;
+   
+   MARCH = 2;
+   
+   APRIL = 3;
+   
+   MAY = 4;
+   
+   JUNE = 5;
+   
+   JULY = 6;
+   
+   AUGUST = 7;
+   
+   SEPTEMBER = 8;
+   
+   OCTOBER = 9;
+   
+   NOVEMBER = 10;
+   
+   DECEMBER = 11;
+}
+
+
+message Date {
+   
+   optional int64 _value = 23;
+}
+
+
+message MonthDay {
+   
+   optional int32 month = 1;
+   
+   optional int32 dayOfMonth = 2;
+}
+
+
+message ZonedDateTime {
+   
+   optional uint64 epochSecond = 1;
+   
+   optional uint32 nanoAdjustment = 2;
+   
+   optional string zoneId = 3;
+}
+
+
+message LocalDateTime {
+   
+   optional LocalDate localDate = 1;
+   
+   optional LocalTime localTime = 2;
+}
+
+
+/**
+ * @TypeId(1005)
+ */
+message UUID {
+   
+   optional uint64 mostSigBits = 1;
+   
+   optional uint64 leastSigBits = 2;
+   
+   optional fixed64 mostSigBitsFixed = 3;
+   
+   optional fixed64 leastSigBitsFixed = 4;
+}
+
+
+message Instant {
+   
+   optional int64 _value = 24;
+   
+   optional int32 wrappedInstantNanos = 25;
+}
+
+
+message ZoneId {
+   
+   optional string zoneId = 1;
+}
+
+
+message BigDecimal {
+   
+   optional bytes unscaledValue = 1;
+   
+   optional int32 scale = 2 [default = 0];
+}
+
+
+message Year {
+   
+   optional int32 year = 1;
+}
+
+
+message LocalDate {
+   
+   optional uint64 epochDay = 1;
+}
+
+
+message LocalTime {
+   
+   optional uint64 nanoOfDay = 1;
+}
+
+
+message BigInteger {
+   
+   optional bytes bytes = 1;
+}
+
+
+message ZoneOffset {
+   
+   optional string id = 1;
+}
+
+
+/**
+ * @TypeId(1013)
+ */
+message BitSet {
+   
+   optional bytes bits = 1;
+}
