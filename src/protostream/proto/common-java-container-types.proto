@@ -1,0 +1,85 @@
+// File name: common-java-container-types.proto
+// Generated from : common-java-container-types.proto
+syntax = "proto2";
+package org.infinispan.protostream.commons;
+
+
+
+message StringArray {
+}
+
+
+message BoxedDoubleArray {
+}
+
+
+message DoubleArray {
+}
+
+
+message LongArray {
+}
+
+
+message ObjectArray {
+}
+
+
+message BoxedByteArray {
+}
+
+
+message BoxedLongArray {
+}
+
+
+message BooleanArray {
+}
+
+
+message BoxedIntegerArray {
+}
+
+
+message BoxedFloatArray {
+}
+
+
+message TreeSet {
+}
+
+
+message ShortArray {
+}
+
+
+message ArrayList {
+}
+
+
+message HashSet {
+}
+
+
+message BoxedBooleanArray {
+}
+
+
+message BoxedShortArray {
+}
+
+
+message FloatArray {
+}
+
+
+message LinkedList {
+}
+
+
+message IntArray {
+}
+
+
+message LinkedHashSet {
+}

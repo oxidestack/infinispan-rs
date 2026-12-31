@@ -12,7 +12,8 @@ Apache License 2.0. This product includes software developed by the Infinispan p
 
 Infinispan ProtoStream (https://github.com/infinispan/protostream), Copyright Red Hat, Inc. and individual
 contributors, Apache License 2.0.
-  Pinned, unmodified, as the git submodule upstream-protostream/.
+  Pinned, unmodified, as the git submodule upstream-protostream/. src/protostream/proto/ holds its schema files,
+  verbatim, and tests/vectors/protostream_* bytes recorded from the 5.0.14.Final jars.
 
 MockServer (https://www.mock-server.com/), Copyright the MockServer authors, Apache License 2.0.
   The test vectors for the Java serialization of MockServer's own state classes are recorded from those classes
