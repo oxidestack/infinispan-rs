@@ -6,15 +6,15 @@
 # Usage:
 #   upstream-tools/generate-vectors.sh [--check]
 #
+# Runs in a container (upstream-tools/in-container.sh). UPSTREAM is the `upstream` submodule (15.0.19.Final).
+#
 # Without --check: (re)writes tests/vectors/primitives.hex, marshall_size.hex, java_serial.hex.
 # With --check: writes into a scratch dir instead and `cmp`s every file against what's committed
 # under tests/vectors/, printing PASS/FAIL per file and exiting non-zero on any mismatch — this is
 # what proves regeneration reproduces the committed vectors byte for byte.
 #
-# Dependencies fetched here (not vendored): net.jcip:jcip-annotations:1.0, resolved through the
-# local Maven cache/repo1.maven.org. The Jackson jar is expected already present in the local
-# Maven repo at the exact pinned version (jackson-databind 2.22.1, matching what MockServer's
-# own build resolves) — this script does not silently substitute a different version.
+# Dependencies fetched here through Maven (not vendored): net.jcip:jcip-annotations:1.0 and
+# jackson-databind 2.22.1, the version MockServer's own build resolves.
 
 set -euo pipefail
 
@@ -23,7 +23,8 @@ JAVA_VECTORS="$ROOT/upstream-tools/java-vectors"
 UPSTREAM="$ROOT/upstream"
 MS_UPSTREAM="${MOCKSERVER_SRC:-$ROOT/../../upstream/mockserver/mockserver}"  # the `mockserver` directory of a MockServer 8.0.0 checkout; the default is the layout of a consumer that has this crate under crates/
 JACKSON_VERSION="2.22.1"
-JACKSON_JAR="$(find "$HOME/.m2/repository/com/fasterxml/jackson/core/jackson-databind/$JACKSON_VERSION" -name '*.jar' 2>/dev/null | head -1)"
+source "$ROOT/upstream-tools/in-container.sh"
+in_container "$0" "$@"
 
 CHECK=0
 if [[ "${1:-}" == "--check" ]]; then
@@ -39,22 +40,19 @@ if [[ "$CHECK" == "1" ]]; then
   mkdir -p "$OUT_DIR"
 fi
 
-if [[ -z "$JACKSON_JAR" ]]; then
-  echo "FATAL: jackson-databind $JACKSON_VERSION not found under ~/.m2 — expected already resolved" >&2
-  exit 1
-fi
-
-echo "== resolving net.jcip:jcip-annotations:1.0 =="
+echo "== resolving jcip-annotations and jackson-databind =="
 cat > "$WORK/pom.xml" <<'EOF'
 <project><modelVersion>4.0.0</modelVersion>
 <groupId>infinispan-rs</groupId><artifactId>vector-tools</artifactId><version>1</version>
 <dependencies>
 <dependency><groupId>net.jcip</groupId><artifactId>jcip-annotations</artifactId><version>1.0</version></dependency>
+<dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId><version>2.22.1</version></dependency>
 </dependencies>
 </project>
 EOF
 mvn -q -f "$WORK/pom.xml" dependency:copy-dependencies -DoutputDirectory="$WORK/libs"
 JCIP_JAR="$WORK/libs/jcip-annotations-1.0.jar"
+JACKSON_JAR="$WORK/libs/jackson-databind-$JACKSON_VERSION.jar:$(ls "$WORK"/libs/jackson-core-*.jar):$(ls "$WORK"/libs/jackson-annotations-*.jar)"
 
 echo "== primitives.hex (BytesObjectOutput/BytesObjectInput/Primitives) =="
 mkdir -p "$WORK/out1"

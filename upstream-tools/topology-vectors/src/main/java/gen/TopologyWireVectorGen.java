@@ -14,11 +14,13 @@ import org.infinispan.topology.HeartBeatCommand;
 /** tests/vectors/topology_wire.hex: `name TAB hex`, bytes from the real GlobalMarshaller. */
 public class TopologyWireVectorGen {
    public static void main(String[] args) throws Exception {
+      Salt.pin();
       try (Marshal m = new Marshal(); PrintWriter out = new PrintWriter(args[0], "UTF-8")) {
-         CacheTopology.Phase[] phases = {CacheTopology.Phase.READ_OLD_WRITE_ALL, CacheTopology.Phase.READ_ALL_WRITE_ALL, CacheTopology.Phase.READ_NEW_WRITE_ALL};
+         // every phase of the enum, so that each ordinal is in the vectors
+         CacheTopology.Phase[] phases = CacheTopology.Phase.values();
          out.println("topology:stable\t" + m.hex(Scenarios.stable()));
-         for (int k = 0; k < phases.length; k++) {
-            out.println("topology:" + phases[k] + "\t" + m.hex(Scenarios.rebalancing(phases[k], 4 + k)));
+         for (CacheTopology.Phase p : phases) {
+            out.println("topology:" + p + "\t" + m.hex(Scenarios.rebalancing(p, 4 + p.ordinal())));
          }
          out.println("joininfo:none\t" + m.hex(Scenarios.joinInfo(null)));
          out.println("joininfo:42\t" + m.hex(Scenarios.joinInfo(42)));
@@ -46,7 +48,7 @@ public class TopologyWireVectorGen {
             out.println("resp:rebalancing-" + rs + "\t" + m.hex(SuccessfulResponse.create(rs)));
          out.println("resp:exception-join\t" + m.hex(new org.infinispan.remoting.responses.ExceptionResponse(new CacheJoinException("boom: joining"))));
          out.println("resp:exception-cache\t" + m.hex(new org.infinispan.remoting.responses.ExceptionResponse(new org.infinispan.commons.CacheException("plain failure"))));
-         out.println("resp:exception-lifecycle\t" + m.hex(new org.infinispan.remoting.responses.ExceptionResponse(new org.infinispan.IllegalLifecycleStateException())));
+         out.println("resp:exception-lifecycle\t" + m.hex(new org.infinispan.remoting.responses.ExceptionResponse(new org.infinispan.commons.IllegalLifecycleStateException())));
          out.println("resp:exception-suspect\t" + m.hex(new org.infinispan.remoting.responses.ExceptionResponse(new org.infinispan.remoting.transport.jgroups.SuspectException("gone"))));
          out.println("resp:manager\t" + m.hex(SuccessfulResponse.create(Scenarios.manager())));
       }

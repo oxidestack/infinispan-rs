@@ -6,7 +6,7 @@ import java.util.Map;
 
 /**
  * Emits real, upstream-produced byte vectors for cross-checking the Rust port of
- * Primitives.java / BytesObjectOutput.java / BytesObjectInput.java (Infinispan 14.0.35.Final).
+ * Primitives.java / BytesObjectOutput.java / BytesObjectInput.java (Infinispan 15.0.19.Final).
  * Compiled and run directly against the unmodified upstream sources (see infinispan-rs
  * tests/vectors/README for the exact compile command); only the GlobalMarshaller field required
  * for BytesObjectOutput/BytesObjectInput to compile is a compile-only stub never exercised here

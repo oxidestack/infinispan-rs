@@ -51,8 +51,6 @@ pub enum CacheMode {
     DistSync = 5,
     /// `DIST_ASYNC`: each entry on `num_owners` nodes; writes do not wait.
     DistAsync = 6,
-    /// `SCATTERED_SYNC`: scattered cache.
-    ScatteredSync = 7,
 }
 
 impl CacheMode {
@@ -67,7 +65,6 @@ impl CacheMode {
             4 => InvalidationAsync,
             5 => DistSync,
             6 => DistAsync,
-            7 => ScatteredSync,
             other => return Err(Error::Malformed(format!("Unknown enum. ordinal {other}"))),
         })
     }
@@ -215,13 +212,9 @@ pub enum Response {
     },
 }
 
-/// Fully qualified name of `org.infinispan.IllegalLifecycleStateException`, which the externalizer
-/// does not number and so writes as a generic throwable.
-pub const ILLEGAL_LIFECYCLE_STATE_EXCEPTION: &str = "org.infinispan.IllegalLifecycleStateException";
-
-/// `org.infinispan.util.concurrent.TimeoutException`: not the `java.util.concurrent.TimeoutException`
+/// `org.infinispan.commons.TimeoutException`: not the `java.util.concurrent.TimeoutException`
 /// the externalizer numbers (23), so it is written by name (the vector `resp:exception-timeout` shows it).
-pub const TIMEOUT_EXCEPTION: &str = "org.infinispan.util.concurrent.TimeoutException";
+pub const TIMEOUT_EXCEPTION: &str = "org.infinispan.commons.TimeoutException";
 
 /// `ThrowableExternalizer` ids (`marshall/exts/ThrowableExternalizer.java:50-76`) for the exceptions
 /// the topology layer throws.
@@ -231,6 +224,8 @@ pub enum ExceptionKind {
     CacheException,
     /// `org.infinispan.topology.CacheJoinException`.
     CacheJoinException,
+    /// `org.infinispan.commons.IllegalLifecycleStateException`.
+    IllegalLifecycleState,
     /// `org.infinispan.remoting.transport.jgroups.SuspectException`.
     SuspectException,
     /// `OutdatedTopologyException` (18): `true` for `RETRY_SAME_TOPOLOGY` (`topologyIdDelta == 0`).
@@ -247,6 +242,7 @@ impl ExceptionKind {
         match self {
             ExceptionKind::CacheException => 3,
             ExceptionKind::CacheJoinException => 6,
+            ExceptionKind::IllegalLifecycleState => 13,
             ExceptionKind::SuspectException => 22,
             ExceptionKind::OutdatedTopology { .. } => 18,
             ExceptionKind::Generic(_) => -1,
@@ -569,16 +565,14 @@ impl ObjectInput<'_> {
                 let kind = match id {
                     3 => ExceptionKind::CacheException,
                     6 => ExceptionKind::CacheJoinException,
+                    13 => ExceptionKind::IllegalLifecycleState,
                     22 => ExceptionKind::SuspectException,
                     -1 => {
                         let class = self.r.read_utf()?;
-                        if class == ILLEGAL_LIFECYCLE_STATE_EXCEPTION {
-                            ExceptionKind::Generic(ILLEGAL_LIFECYCLE_STATE_EXCEPTION)
-                        } else if class == TIMEOUT_EXCEPTION {
-                            ExceptionKind::Generic(TIMEOUT_EXCEPTION)
-                        } else {
+                        if class != TIMEOUT_EXCEPTION {
                             return Err(Error::Malformed(format!("unsupported exception class {class}")));
                         }
+                        ExceptionKind::Generic(TIMEOUT_EXCEPTION)
                     }
                     other => return Err(Error::UnknownTag { what: "ThrowableExternalizer id", value: other as i64 }),
                 };

@@ -53,3 +53,28 @@ pub mod cluster_listener;
 pub mod repl;
 pub mod st_env;
 pub mod scenarios;
+
+/// A Java node writes a consistent hash's capacity map in an order its JVM picks at random: sorts the entries of
+/// every such map (`ID_INTERNAL` `MAPS` `HASHMAP`, size, then a back-referenced address and a `Float` each), so
+/// that bytes built here can be compared with a Java node's exactly. A back-reference adds nothing to the
+/// reference table, so an entry's bytes do not depend on its position.
+pub fn canonical_maps(bytes: &[u8]) -> Vec<u8> {
+    const ENTRY: usize = 10;
+    let mut out = bytes.to_vec();
+    let mut i = 0;
+    while i + 4 <= out.len() {
+        let n = out[i + 3] as usize;
+        let is_entry = |e: &[u8]| e[..3] == [2, 20, 2] && e[4..6] == [1, 20];
+        let entries = out.get(i + 4..i + 4 + n * ENTRY);
+        if out[i..i + 3] == [2, 1, 0] && entries.is_some_and(|e| e.chunks(ENTRY).all(is_entry)) {
+            let range = i + 4..i + 4 + n * ENTRY;
+            let mut sorted: Vec<Vec<u8>> = out[range.clone()].chunks(ENTRY).map(<[u8]>::to_vec).collect();
+            sorted.sort();
+            out[range.clone()].copy_from_slice(&sorted.concat());
+            i = range.end;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}

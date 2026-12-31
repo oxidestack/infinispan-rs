@@ -2,6 +2,9 @@ package gen;
 
 import java.io.PrintWriter;
 
+import org.infinispan.interceptors.AsyncInterceptorChain;
+import org.infinispan.factories.ComponentRegistry;
+import org.infinispan.factories.GlobalComponentRegistry;
 import org.infinispan.AdvancedCache;
 import org.infinispan.Cache;
 import org.infinispan.commands.VisitableCommand;
@@ -64,15 +67,16 @@ public class ExpiryVectorGen {
    }
 
    public static void main(String[] args) throws Throwable {
+      Salt.pin();
       GlobalConfigurationBuilder g = new GlobalConfigurationBuilder().nonClusteredDefault();
       g.serialization().marshaller(new JavaSerializationMarshaller()).allowList().addRegexp(".*");
       try (PrintWriter pw = new PrintWriter(args[0], "UTF-8")) {
          out = pw;
          DefaultCacheManager cm = new DefaultCacheManager(g.build());
-         marshaller = (GlobalMarshaller) cm.getGlobalComponentRegistry().getComponent(StreamingMarshaller.class, KnownComponentNames.INTERNAL_MARSHALLER);
+         marshaller = (GlobalMarshaller) GlobalComponentRegistry.of(cm).getComponent(StreamingMarshaller.class, KnownComponentNames.INTERNAL_MARSHALLER);
          cm.defineConfiguration("c", new ConfigurationBuilder().build());
          Cache<String, Object> cache = cm.getCache("c");
-         cache.getAdvancedCache().getAsyncInterceptorChain().addInterceptorBefore(new Capture(), org.infinispan.interceptors.impl.CallInterceptor.class);
+         ComponentRegistry.componentOf(cache, AsyncInterceptorChain.class).addInterceptorBefore(new Capture(), org.infinispan.interceptors.impl.CallInterceptor.class);
          AdvancedCache<String, Object> read = cache.getAdvancedCache().withFlags(Flag.ZERO_LOCK_ACQUISITION_TIMEOUT);
 
          label = "expire:lifespan-string";

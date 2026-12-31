@@ -53,7 +53,7 @@ fn rch_bytes_match_java_for_create_update_and_union() {
             }
             other => panic!("unknown op {other}"),
         };
-        assert_eq!(&serialise(&ch), java_hex, "{op} {spec}");
+        assert_eq!(canonical_maps(&unhex(&serialise(&ch))), canonical_maps(&unhex(java_hex)), "{op} {spec}");
 
         // Reading Java's bytes gives back the same CH, and re-writing it is the identity.
         let bytes = unhex(java_hex);

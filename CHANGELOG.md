@@ -24,8 +24,9 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
 
 - ProtoStream 5.0.14.Final's codec is ported as the `protostream` module: the tag reader and writer, unknown fields,
   `WrappedMessage` and the common Java types, checked against vectors recorded from the 5.0.14.Final jars.
-- The upstream sources are pinned to Infinispan 15.0.19.Final and ProtoStream 5.0.14.Final. The code and the recorded
-  vectors are still those of 14.0.35.Final.
+- The upstream sources are pinned to Infinispan 15.0.19.Final and ProtoStream 5.0.14.Final. The recorded vectors
+  are 15.0.19.Final's and the topology, cache and state-transfer commands are written as it writes them; the rest of
+  the code is still that of 14.0.35.Final.
 
 ## [0.1.0] - 2026-11-19
 

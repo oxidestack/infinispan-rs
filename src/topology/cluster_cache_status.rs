@@ -508,17 +508,6 @@ impl ClusterCacheStatus {
                 members.clone(),
                 self.map_addresses(&members)?,
             )?,
-            RebalanceType::TwoPhase => CacheTopology::new(
-                current_topology_id + 1,
-                current.rebalance_id,
-                false,
-                current.pending_ch.clone(),
-                None,
-                None,
-                Phase::NoRebalance,
-                members.clone(),
-                self.map_addresses(&members)?,
-            )?,
             RebalanceType::None => return Err(TopologyError("java.lang.IllegalStateException".into())),
         };
         self.set_current_topology(Some(new_topology.clone()));
@@ -939,7 +928,6 @@ impl ClusterCacheStatus {
         } else if rebalance {
             let new_phase = match self.rebalance_type {
                 RebalanceType::FourPhase => Phase::ReadOldWriteAll,
-                RebalanceType::TwoPhase => Phase::Transitory,
                 RebalanceType::None => return Err(TopologyError("java.lang.IllegalStateException".into())),
             };
             let members = balanced_ch.members().to_vec();

@@ -8,7 +8,7 @@ import org.infinispan.commons.hash.MurmurHash3;
 import org.infinispan.distribution.ch.impl.HashFunctionPartitioner;
 
 /**
- * Emits tests/vectors/murmur_hash3.hex by running the unmodified infinispan-core/commons 14.0.35.Final
+ * Emits tests/vectors/murmur_hash3.hex by running the unmodified infinispan-core/commons 15.0.19.Final
  * classes. Line format: kind TAB input TAB outputs (space separated decimals).
  */
 public class HashVectorGen {
@@ -25,6 +25,7 @@ public class HashVectorGen {
    }
 
    public static void main(String[] args) throws Exception {
+      Salt.pin();
       MurmurHash3 h = MurmurHash3.getInstance();
       HashFunctionPartitioner part = new HashFunctionPartitioner(256);
       HashFunctionPartitioner part7 = new HashFunctionPartitioner(7);

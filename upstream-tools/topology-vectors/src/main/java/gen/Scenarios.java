@@ -2,7 +2,6 @@ package gen;
 
 import java.util.*;
 
-import org.infinispan.commons.util.Immutables;
 import org.infinispan.configuration.cache.CacheMode;
 import org.infinispan.distribution.ch.impl.ReplicatedConsistentHash;
 import org.infinispan.distribution.ch.impl.SyncReplicatedConsistentHashFactory;
@@ -54,12 +53,12 @@ public class Scenarios {
 
    static CacheTopology stable() {
       return new CacheTopology(3, 1, chABC(), null, CacheTopology.Phase.NO_REBALANCE,
-            Immutables.immutableListCopy(addrs(3)), new ArrayList<>(pus(3)));
+            List.copyOf(addrs(3)), new ArrayList<>(pus(3)));
    }
 
    static CacheTopology rebalancing(CacheTopology.Phase p, int id) {
       return new CacheTopology(id, 2, chABC(), pendingABCD(), unionCH(), p,
-            Immutables.immutableListCopy(addrs(4)), new ArrayList<>(pus(4)));
+            List.copyOf(addrs(4)), new ArrayList<>(pus(4)));
    }
 
    static CacheJoinInfo joinInfo(Integer checksum) {
