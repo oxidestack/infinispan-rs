@@ -429,7 +429,7 @@ impl StateConsumer {
     }
 
     /// `applyState` (`:487-523`): a `StateResponseCommand` arrived.
-    pub async fn apply_state(&self, sender: &Address, topology_id: i32, push_transfer: bool, chunks: Vec<StateChunk>) {
+    pub async fn apply_state(&self, sender: &Address, topology_id: i32, chunks: Vec<StateChunk>) {
         let Some(topology) = self.cache_topology() else { return };
         let Some(write_ch) = topology.write_consistent_hash() else { return };
         // Ignore responses received after we are no longer a member
@@ -440,7 +440,7 @@ impl StateConsumer {
         // Ignore segments that we requested for a previous rebalance (the coordinator left and the new one
         // cancelled the rebalance in progress)
         let rebalance_topology_id = self.state_transfer_topology_id.load(Ordering::SeqCst);
-        if rebalance_topology_id == NO_STATE_TRANSFER_IN_PROGRESS && !push_transfer {
+        if rebalance_topology_id == NO_STATE_TRANSFER_IN_PROGRESS {
             log::debug!("Discarding state response with topology id {topology_id} for cache {}, we don't have a state transfer in progress", self.cache_name);
             return;
         }
@@ -450,11 +450,7 @@ impl StateConsumer {
         }
         let my_segments = owned_segments(write_ch, &self.env.address());
         for chunk in chunks {
-            if push_transfer {
-                self.env.apply_entries(chunk.segment, chunk.entries).await;
-            } else {
-                self.apply_chunk(sender, &my_segments, chunk).await;
-            }
+            self.apply_chunk(sender, &my_segments, chunk).await;
         }
     }
 

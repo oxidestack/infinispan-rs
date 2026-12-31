@@ -7,7 +7,6 @@
 //! (`tests/vectors/topology_wire.hex`).
 
 use crate::ch::address::{Address, CapacityFactors};
-use crate::ch::java_util::HashMapInit;
 use crate::ch::replicated_consistent_hash::ReplicatedConsistentHash;
 use crate::topology::cache_topology::CacheTopology;
 use crate::marshall::error::{Error, Result};
@@ -162,31 +161,9 @@ impl ObjectOutput {
         }
     }
 
-    /// `writeObject(Immutables.immutableListCopy(addresses))`: `emptyList`, `singletonList` or
-    /// `ImmutableListCopy` by size (`Immutables.java:64-70`).
-    pub fn write_immutable_address_list(&mut self, list: &[Address]) {
-        match list.len() {
-            0 => {
-                self.write_internal_header(ID_COLLECTIONS);
-                self.w.write_unsigned_byte(EMPTY_LIST);
-            }
-            1 => {
-                self.write_internal_header(ID_COLLECTIONS);
-                self.w.write_unsigned_byte(SINGLETON_LIST);
-                self.write_address(&list[0]);
-            }
-            n => {
-                self.write_internal_header(ID_IMMUTABLE_LIST_COPY);
-                marshall_size(&mut self.w, n as i32);
-                for a in list {
-                    self.write_address(a);
-                }
-            }
-        }
-    }
-
-    /// `writeObject(ArrayList<Address>)`: `CollectionExternalizer.ARRAY_LIST`.
-    pub fn write_array_list_of_addresses(&mut self, list: &[Address]) {
+    /// `writeObject(List<Address>)`: `CollectionExternalizer.ARRAY_LIST`, which numbers `ArrayList` and the
+    /// JDK's immutable lists (`List.copyOf`) alike.
+    pub fn write_address_list(&mut self, list: &[Address]) {
         self.write_internal_header(ID_COLLECTIONS);
         self.w.write_unsigned_byte(ARRAY_LIST);
         marshall_size(&mut self.w, list.len() as i32);
@@ -195,29 +172,17 @@ impl ObjectOutput {
         }
     }
 
-    /// `writeObject(Immutables.immutableMapCopy(Map<Address, Float>))`, or `null`. `cf` must already
-    /// be in the Java map's iteration order (as `ReplicatedConsistentHash` stores it).
-    pub fn write_immutable_capacity_map(&mut self, cf: Option<&CapacityFactors>) {
-        match cf {
-            None => self.write_null(),
-            Some(m) if m.is_empty() => {
-                self.write_internal_header(ID_MAPS);
-                self.w.write_unsigned_byte(EMPTYMAP);
-            }
-            Some(m) if m.len() == 1 => {
-                self.write_internal_header(ID_MAPS);
-                self.w.write_unsigned_byte(SINGLETONMAP);
-                self.write_address(&m.0[0].0);
-                self.write_float_object(m.0[0].1);
-            }
-            Some(m) => {
-                self.write_internal_header(ID_IMMUTABLE_MAP);
-                marshall_size(&mut self.w, m.len() as i32);
-                for (a, f) in &m.0 {
-                    self.write_address(a);
-                    self.write_float_object(*f);
-                }
-            }
+    /// `writeObject(Map.copyOf(Map<Address, Float>))`, or `null`: `MapExternalizer.HASHMAP`, which numbers
+    /// the JDK's immutable maps. A Java node writes the entries in an order its JVM picks at random, so
+    /// `cf`'s own order is written.
+    pub fn write_capacity_map(&mut self, cf: Option<&CapacityFactors>) {
+        let Some(m) = cf else { return self.write_null() };
+        self.write_internal_header(ID_MAPS);
+        self.w.write_unsigned_byte(HASHMAP);
+        marshall_size(&mut self.w, m.len() as i32);
+        for (a, f) in &m.0 {
+            self.write_address(a);
+            self.write_float_object(*f);
         }
     }
 
@@ -236,9 +201,9 @@ impl ObjectOutput {
         self.write_internal_header(ID_REPLICATED_CONSISTENT_HASH);
         let ch2 = ch.clone();
         self.write_reusable(Reusable::Rch(ch.clone()), true, move |o| {
-            o.write_immutable_address_list(ch2.members());
-            o.write_immutable_capacity_map(ch2.capacity_factors());
-            o.write_immutable_address_list(ch2.members_without_state());
+            o.write_address_list(ch2.members());
+            o.write_capacity_map(ch2.capacity_factors());
+            o.write_address_list(ch2.members_without_state());
             o.write_int_array(ch2.primary_owners());
         });
     }
@@ -391,8 +356,7 @@ impl<'a> ObjectInput<'a> {
         }
     }
 
-    /// `readObject()` for a nullable `Map<Address, Float>`: built the way upstream builds it
-    /// (`unmarshallMap(HashMap::new)`, i.e. a `HashMap(size)` filled in stream order).
+    /// `readObject()` for a nullable `Map<Address, Float>`, keeping the stream's order.
     pub fn read_capacity_map(&mut self) -> Result<Option<CapacityFactors>> {
         let t = self.r.read_unsigned_byte()?;
         if t == ID_NULL {
@@ -411,8 +375,7 @@ impl<'a> ObjectInput<'a> {
             },
             other => return Err(Error::UnknownTag { what: "map externalizer id", value: other as i64 }),
         };
-        let n = entries.len() as i32;
-        Ok(Some(CapacityFactors::java_hash_map(entries, HashMapInit::Capacity(n))))
+        Ok(Some(CapacityFactors(entries)))
     }
 
     fn read_sized_capacity_entries(&mut self) -> Result<Vec<(Address, f32)>> {

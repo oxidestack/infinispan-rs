@@ -89,7 +89,7 @@ make public-check             # the publication gate
 make site                     # the documentation site
 ```
 
-Los vectores de `tests/vectors/` están en el repositorio; regenerarlos requiere JDK 17 y Maven (véase
+Los vectores de `tests/vectors/` están en el repositorio; regenerarlos requiere Docker (véase
 [tests/vectors/README.md](tests/vectors/README.md)), ejecutar las pruebas no. [CONTRIBUTING.md](CONTRIBUTING.md)
 explica cómo contribuir; los commits llevan sign-off (DCO).
 

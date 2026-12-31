@@ -18,7 +18,7 @@ public class Marshal implements AutoCloseable {
 
    public Marshal() {
       cm = new DefaultCacheManager(new GlobalConfigurationBuilder().nonClusteredDefault().build());
-      GlobalComponentRegistry gcr = cm.getGlobalComponentRegistry();
+      GlobalComponentRegistry gcr = GlobalComponentRegistry.of(cm);
       marshaller = (GlobalMarshaller) gcr.getComponent(StreamingMarshaller.class, KnownComponentNames.INTERNAL_MARSHALLER);
    }
 

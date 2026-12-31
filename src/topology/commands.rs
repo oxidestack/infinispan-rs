@@ -1,4 +1,4 @@
-//! The topology `ReplicableCommand`s (core 14.0.35.Final, `commands/topology/`,
+//! The topology `ReplicableCommand`s (core 15.0.19.Final, `commands/topology/`,
 //! `topology/HeartBeatCommand.java`) with the `ReplicableCommandExternalizer` framing
 //! (`marshall/exts/ReplicableCommandExternalizer.java:84-99`): `ID_INTERNAL`, externalizer id 31,
 //! a core-command flag byte, the `short` command id, then `command.writeTo`.

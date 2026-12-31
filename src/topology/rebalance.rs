@@ -1,4 +1,4 @@
-//! Rebalance bookkeeping (core 14.0.35.Final): `RebalanceType` (`statetransfer/RebalanceType.java`),
+//! Rebalance bookkeeping (core 15.0.19.Final): `RebalanceType` (`statetransfer/RebalanceType.java`),
 //! `RebalancingStatus` (`topology/RebalancingStatus.java`) and `RebalanceConfirmationCollector`
 //! (`topology/RebalanceConfirmationCollector.java`), the barrier each of the four rebalance phases waits
 //! on before the coordinator installs the next topology.
@@ -13,8 +13,6 @@ pub enum RebalanceType {
     None,
     /// The four-phase rebalance of replicated and distributed caches.
     FourPhase,
-    /// The two-phase rebalance of scattered caches.
-    TwoPhase,
 }
 
 impl RebalanceType {
@@ -23,7 +21,6 @@ impl RebalanceType {
         match m {
             CacheMode::Local | CacheMode::InvalidationSync | CacheMode::InvalidationAsync => RebalanceType::None,
             CacheMode::ReplSync | CacheMode::ReplAsync | CacheMode::DistSync | CacheMode::DistAsync => RebalanceType::FourPhase,
-            CacheMode::ScatteredSync => RebalanceType::TwoPhase,
         }
     }
 }

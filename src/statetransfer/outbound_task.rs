@@ -160,7 +160,7 @@ impl OutboundTransferTask {
         }
         let cmd = CacheRpcCommand {
             cache_name: self.cache_name.clone(),
-            payload: CacheRpcPayload::StateResponse(StateResponse { topology_id: self.topology_id, chunks, apply_state: self.apply_state, push_transfer: false }),
+            payload: CacheRpcPayload::StateResponse(StateResponse { topology_id: self.topology_id, chunks, apply_state: self.apply_state }),
         };
         match env.invoke(&self.destination, cmd, self.timeout).await {
             Ok(Some(Response::CacheNotFound)) | Err(RemoteError::Suspect(_)) => {

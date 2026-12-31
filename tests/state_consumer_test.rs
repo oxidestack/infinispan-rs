@@ -106,7 +106,7 @@ async fn complete_and_check_rebalance(f: &Fixture, topology_id: i32) {
         let (source, segments) = f.env.start_requests()[done].clone();
         done += 1;
         for s in segments {
-            f.consumer.apply_state(&source, topology_id, false, vec![StateChunk { segment: s, entries: vec![], is_last: true }]).await;
+            f.consumer.apply_state(&source, topology_id, vec![StateChunk { segment: s, entries: vec![], is_last: true }]).await;
             inflight -= 1;
             assert_eq!(f.consumer.inflight_request_count(), inflight);
         }
@@ -170,7 +170,7 @@ async fn test_join_during_state_transfer() {
     let consumer = f.consumer.clone();
     let blocked = tokio::spawn(async move {
         consumer
-            .apply_state(&source, 22, false, vec![StateChunk { segment: segments[0], entries: vec![InternalCacheEntry::immortal(CacheObject::string("a"), CacheObject::string("b"))], is_last: true }])
+            .apply_state(&source, 22, vec![StateChunk { segment: segments[0], entries: vec![InternalCacheEntry::immortal(CacheObject::string("a"), CacheObject::string("b"))], is_last: true }])
             .await;
     });
 
@@ -201,7 +201,7 @@ async fn state_of_an_old_rebalance_is_discarded_and_tracking_stops_with_the_tran
     eventually(|| !f.env.start_requests().is_empty()).await;
     let (source, segments) = f.env.start_requests()[0].clone();
     // an answer to a request of an older topology is ignored
-    f.consumer.apply_state(&source, 1, false, vec![StateChunk { segment: segments[0], entries: vec![InternalCacheEntry::immortal(CacheObject::string("x"), CacheObject::string("y"))], is_last: true }]).await;
+    f.consumer.apply_state(&source, 1, vec![StateChunk { segment: segments[0], entries: vec![InternalCacheEntry::immortal(CacheObject::string("x"), CacheObject::string("y"))], is_last: true }]).await;
     assert!(f.env.applied.lock().unwrap().is_empty());
     assert_eq!(f.consumer.inflight_request_count(), NUM_SEGMENTS as usize);
     complete_and_check_rebalance(&f, 2).await;

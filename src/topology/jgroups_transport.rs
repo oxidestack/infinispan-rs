@@ -15,7 +15,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use super::commands::TopologyCommand;
-use super::messages::{ExceptionKind, ILLEGAL_LIFECYCLE_STATE_EXCEPTION, Response};
+use super::messages::{ExceptionKind, Response};
 use super::node::TopologyNode;
 use super::support::{BoxFuture, eager_spawn};
 use super::transport::{RemoteError, TopologyTransport};
@@ -44,7 +44,7 @@ fn exception_response(e: &super::cluster_cache_status::TopologyError) -> Respons
     let kind = if msg.starts_with("ISPN000408") || msg.starts_with("ISPN000409") || msg.starts_with("ISPN000410") {
         ExceptionKind::CacheJoinException
     } else if msg.contains("IllegalLifecycleStateException") {
-        return Response::Exception { kind: ExceptionKind::Generic(ILLEGAL_LIFECYCLE_STATE_EXCEPTION), message: None };
+        return Response::Exception { kind: ExceptionKind::IllegalLifecycleState, message: None };
     } else {
         ExceptionKind::CacheException
     };

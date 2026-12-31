@@ -13,7 +13,7 @@ use crate::ch::address::Address;
 pub fn owners_consistent_hash(topology: &CacheTopology, factory: ConsistentHashFactoryKind) -> Result<ConsistentHash> {
     let npe = || TopologyError("java.lang.NullPointerException".into());
     Ok(match topology.phase {
-        Phase::NoRebalance | Phase::Transitory | Phase::ConflictResolution | Phase::ReadOldWriteAll => {
+        Phase::NoRebalance | Phase::ConflictResolution | Phase::ReadOldWriteAll => {
             topology.current_ch.clone().ok_or_else(npe)?
         }
         Phase::ReadAllWriteAll => factory.union(

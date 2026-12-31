@@ -22,6 +22,7 @@ public class RchVectorGen {
    }
 
    public static void main(String[] args) throws Exception {
+      Salt.pin();
       SyncReplicatedConsistentHashFactory f = new SyncReplicatedConsistentHashFactory();
       try (Marshal m = new Marshal(); PrintWriter out = new PrintWriter(args[0], "UTF-8")) {
          for (int segs : new int[]{256, 60}) {

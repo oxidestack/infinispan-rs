@@ -93,7 +93,7 @@ async fn test2() {
     let infinispan::commands::rpc::CacheRpcPayload::StateResponse(r) = &invoked[0].1.payload else { panic!() };
     assert_eq!(r.chunks.len(), 1);
     assert_eq!((r.chunks[0].segment, r.chunks[0].entries.len(), r.chunks[0].is_last), (0, 2, true));
-    assert!(r.apply_state && !r.push_transfer);
+    assert!(r.apply_state);
 
     provider.on_topology_update(&topology(2, &ch2, Phase::ReadOldWriteAll));
     assert!(!provider.is_state_transfer_in_progress());

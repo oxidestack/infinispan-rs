@@ -1,10 +1,9 @@
-//! Port of `ReplicatedConsistentHash` (core 14.0.35.Final,
+//! Port of `ReplicatedConsistentHash` (core 15.0.19.Final,
 //! `distribution/ch/impl/ReplicatedConsistentHash.java`): every member that holds state owns every
 //! segment; only the primary owner (`primaryOwners[segment]`, an index into `members`) is
 //! distributed. The persistence constructor (`ScopedPersistentState`) is out of scope.
 
 use super::address::{Address, CapacityFactors};
-use super::java_util::HashMapInit;
 
 /// `ReplicatedConsistentHash`: every member with state owns every segment; each segment has one primary owner.
 #[derive(Debug, Clone)]
@@ -13,7 +12,8 @@ pub struct ReplicatedConsistentHash {
     members: Vec<Address>,
     members_with_state: Vec<Address>,
     members_without_state: Vec<Address>,
-    /// `Immutables.immutableMapCopy(capacityFactors)`: stored in the copy's Java iteration order.
+    /// `Map.copyOf(capacityFactors)`: Java iterates it in an order each JVM picks at random; here the given
+    /// order is kept.
     capacity_factors: Option<CapacityFactors>,
 }
 
@@ -36,7 +36,7 @@ impl ReplicatedConsistentHash {
             members,
             members_with_state,
             members_without_state,
-            capacity_factors: capacity_factors.map(CapacityFactors::copied),
+            capacity_factors: capacity_factors.cloned(),
         }
     }
 
@@ -73,21 +73,21 @@ impl ReplicatedConsistentHash {
                 for (a, f) in ones(&self.members) {
                     put_entry(&mut entries, a, f);
                 }
-                Some(CapacityFactors::java_hash_map(entries, HashMapInit::CopyOf(c2.len())))
+                Some(CapacityFactors(entries))
             }
             (Some(c1), None) => {
                 let mut entries = c1.0.clone();
                 for (a, f) in ones(&ch2.members) {
                     put_entry(&mut entries, a, f);
                 }
-                Some(CapacityFactors::java_hash_map(entries, HashMapInit::CopyOf(c1.len())))
+                Some(CapacityFactors(entries))
             }
             (Some(c1), Some(c2)) => {
                 let mut entries = c1.0.clone();
                 for (a, f) in &c2.0 {
                     put_entry(&mut entries, a.clone(), *f);
                 }
-                Some(CapacityFactors::java_hash_map(entries, HashMapInit::CopyOf(c1.len())))
+                Some(CapacityFactors(entries))
             }
         };
         Ok(ReplicatedConsistentHash::new(union_members, union_cf.as_ref(), union_without, primary_owners))

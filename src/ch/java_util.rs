@@ -103,8 +103,6 @@ pub enum HashMapInit {
     Default,
     /// `new HashMap<>(initialCapacity)`.
     Capacity(i32),
-    /// `new HashMap<>(otherMapOfThisSize)` (`HashMap.putMapEntries`, `:518-539`).
-    CopyOf(usize),
 }
 
 /// `HashMap.tableSizeFor`.
@@ -123,7 +121,6 @@ pub fn hash_map_iteration_order(hashes: &[i32], init: HashMapInit) -> Vec<usize>
     let mut cap = match init {
         HashMapInit::Default => 16,
         HashMapInit::Capacity(n) => table_size_for(n),
-        HashMapInit::CopyOf(s) => table_size_for((s as f32 / 0.75 + 1.0) as i32),
     };
     let mut thr = (cap as f32 * 0.75) as usize;
     let mut size = 0usize;

@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import org.infinispan.factories.GlobalComponentRegistry;
 import org.infinispan.Cache;
 import org.infinispan.configuration.cache.CacheMode;
 import org.infinispan.configuration.cache.ConfigurationBuilder;
@@ -21,7 +22,7 @@ import org.infinispan.commons.marshall.JavaSerializationMarshaller;
 import org.mockserver.state.infinispan.VersionedWrapper;
 
 /**
- * A real Infinispan 14.0.35.Final node (REPL_SYNC cache, SyncReplicatedConsistentHashFactory by default)
+ * A real Infinispan 15.0.19.Final node (REPL_SYNC cache, SyncReplicatedConsistentHashFactory by default)
  * on a hand-written JGroups TCP/TCPPING stack, for the live Java interop test in
  * tests/topology_java_interop.rs. Protocol on stdout, one line each:
  *   PORT <bind port>              the TCP port the channel listens on
@@ -116,7 +117,7 @@ public class InteropNode {
             Cache<Object, Object> cache = cm.getCache(p[1]);
             System.out.println("SIZE " + p[1] + " " + cache.size());
          } else if (p[0].equals("dump")) {
-            CacheTopology ct = cm.getGlobalComponentRegistry().getLocalTopologyManager().getCacheTopology(p[1]);
+            CacheTopology ct = GlobalComponentRegistry.of(cm).getLocalTopologyManager().getCacheTopology(p[1]);
             System.out.println("TOPOLOGY " + p[1] + " " + (ct == null ? "none" : ct.getTopologyId() + " " + ct.getPhase() + " " + ct.getMembers().size() + " " + ct.getCurrentCH().getRoutingTableAsString().hashCode() + " " + ct.getCurrentCH().getMembers()));
          }
          System.out.flush();

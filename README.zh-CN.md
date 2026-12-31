@@ -81,7 +81,7 @@ make public-check             # the publication gate
 make site                     # the documentation site
 ```
 
-`tests/vectors/` 中的测试向量已提交；重新生成它们需要 JDK 17 和 Maven（见 [tests/vectors/README.md](tests/vectors/README.md)），
+`tests/vectors/` 中的测试向量已提交；重新生成它们需要 Docker（见 [tests/vectors/README.md](tests/vectors/README.md)），
 运行测试则不需要。如何参与贡献见 [CONTRIBUTING.md](CONTRIBUTING.md)；提交需要签署（DCO）。
 
 ## 获取帮助

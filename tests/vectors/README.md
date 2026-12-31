@@ -3,7 +3,7 @@
 Real, upstream-produced byte vectors, not hand-derived. Each `.hex` file is
 `<label>\t<lowercase-hex-bytes>` per line, one vector per line.
 
-- `primitives.hex` — `BytesObjectOutput`/`Primitives` wire format (Infinispan 14.0.35.Final,
+- `primitives.hex` — `BytesObjectOutput`/`Primitives` wire format (Infinispan 15.0.19.Final,
   `core/src/main/java/org/infinispan/marshall/core/{BytesObjectOutput,BytesObjectInput,
   AbstractBytesObjectInput,Primitives}.java`, compiled and run unmodified).
 - `marshall_size.hex` — the 6-bit-first varint (`commons/all/.../marshall/MarshallUtil.java`
@@ -25,11 +25,16 @@ Real, upstream-produced byte vectors, not hand-derived. Each `.hex` file is
 
 ## Topology vectors (consistent hash, topology)
 
-Produced by `upstream-tools/generate-topology-vectors.sh`, which resolves **infinispan-core 14.0.35.Final**
-and jgroups 5.2.28.Final through Maven (`upstream-tools/topology-vectors/pom.xml`) and runs the generator
-classes in `upstream-tools/topology-vectors/src/main/java/gen/` against the unmodified jars. It needs
-JDK 17 (JDK 25 removed `Subject.getSubject`, which infinispan-core 14 still calls when a cache manager
-starts, so the script pins `java_home -v 17`). Where a vector is a serialised object, the bytes come from
+Produced by `upstream-tools/generate-topology-vectors.sh`, which resolves **infinispan-core 15.0.19.Final**
+and the JGroups release it depends on through Maven (`upstream-tools/topology-vectors/pom.xml`) and runs the generator
+classes in `upstream-tools/topology-vectors/src/main/java/gen/` against the unmodified jars. Like
+`generate-vectors.sh` it runs in a container (`upstream-tools/in-container.sh`: Maven on Temurin 21, pinned by
+digest), so it needs Docker and no host JDK.
+
+A Java 15 node keeps a consistent hash's members and capacity factors in the JDK's immutable collections, whose maps
+iterate in an order each JVM picks at random. The generators pin that salt (`gen/Salt.java`) so that they reproduce
+the files exactly; the tests compare what they build with such a map's entries sorted (`canonical_maps`), and what
+they decode from Java re-encodes byte for byte. Where a vector is a serialised object, the bytes come from
 the real `GlobalMarshaller` of a started (non-clustered) `DefaultCacheManager`, not from a stub.
 
 - `murmur_hash3.hex` — `MurmurHash3` x64 128/64/32 over `byte[]`/`long[]`, `hash(int)`,
@@ -40,7 +45,7 @@ the real `GlobalMarshaller` of a started (non-clustered) `DefaultCacheManager`, 
 - `rch.hex` — `SyncReplicatedConsistentHashFactory` results (create, update, union) serialised by the
   real marshaller, including `InstanceReusingAdvancedExternalizer` back-references and the iteration
   order of the `HashMap` capacity-factor copy.
-- `topology_wire.hex` — `CacheTopology` in every phase, `CacheJoinInfo`, the topology commands
+- `topology_wire.hex` — `CacheTopology` in every phase (`NO_REBALANCE` to `READ_NEW_WRITE_ALL`, ordinals 0 to 4), `CacheJoinInfo`, the topology commands
   (`CacheJoin`, `CacheLeave`, `RebalancePhaseConfirm`, `RebalanceStatusRequest`, `RebalanceStart`,
   `TopologyUpdate`, `CacheStatusRequest`, `TopologyUpdateStable`, `HeartBeat`) and responses
   (`SuccessfulResponse` of status/manager/enum/boolean values, `CacheNotFoundResponse`,
@@ -49,6 +54,14 @@ the real `GlobalMarshaller` of a started (non-clustered) `DefaultCacheManager`, 
 
 `upstream-tools/generate-topology-vectors.sh --check` regenerates into a scratch directory and `cmp`s
 against the committed files.
+
+## Topology commands from a live pair
+
+`java_pair_topology.hex`, from `gen/PairCaptureGen.java` (`upstream-tools/generate-topology-vectors.sh --capture`):
+the topology commands two Java 15.0.19 nodes send each other over TCP while the second joins a `REPL_SYNC` cache,
+taken off the wire by a protocol at the top of the stack (`gen/Tap.java`). Each label is what the receiving Java node
+reads from the bytes (the command and its phase). The nodes' addresses are random, so this file is not one `--check`
+compares.
 
 ## Reproducing
 
@@ -69,9 +82,8 @@ upstream-tools/generate-vectors.sh
 upstream-tools/generate-vectors.sh --check
 ```
 
-The script fetches `net.jcip:jcip-annotations:1.0` via Maven (needed to compile the real
-`MarshallUtil.java`) and expects `jackson-databind-2.22.1.jar` already resolved in the local Maven
-repository (the version MockServer's own build pins). It reads `VersionedWrapper.java` and
+The script fetches `net.jcip:jcip-annotations:1.0` (needed to compile the real `MarshallUtil.java`) and
+`jackson-databind` 2.22.1 (the version MockServer's own build pins) through Maven. It reads `VersionedWrapper.java` and
 `Blob.java` from the MockServer checkout `MOCKSERVER_SRC` names, read-only — nothing there is
 written to.
 

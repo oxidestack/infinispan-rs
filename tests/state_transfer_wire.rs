@@ -1,5 +1,5 @@
 //! State transfer commands, chunks and entries against tests/vectors/state_transfer.hex: bytes the real
-//! Infinispan 14.0.35.Final `GlobalMarshaller` wrote (upstream-tools/generate-topology-vectors.sh).
+//! Infinispan 15.0.19.Final `GlobalMarshaller` wrote (upstream-tools/generate-topology-vectors.sh).
 
 mod common;
 
@@ -60,7 +60,7 @@ fn start_and_cancel_segments() {
 #[test]
 fn chunk_of_two_immortal_entries_is_built_identically() {
     let CacheRpcPayload::StateResponse(java) = decode("chunk:immortal-two").payload else { panic!() };
-    assert!(java.apply_state && !java.push_transfer);
+    assert!(java.apply_state);
     assert_eq!(java.chunks.len(), 1);
     assert_eq!(java.chunks[0].segment, 11);
     assert!(!java.chunks[0].is_last);
@@ -72,7 +72,6 @@ fn chunk_of_two_immortal_entries_is_built_identically() {
             topology_id: 7,
             chunks: vec![StateChunk { segment: 11, entries: java.chunks[0].entries.clone(), is_last: false }],
             apply_state: true,
-            push_transfer: false,
         }),
     };
     assert_eq!(hex(&mine.to_bytes()), line("chunk:immortal-two"));
