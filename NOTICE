@@ -3,10 +3,11 @@ Copyright The infinispan-rs Authors. Licensed under the Apache License, Version 
 
 This crate is a Rust port of the following work, and its behaviour is recorded from it.
 
-Infinispan (https://infinispan.org/), 14.0.35.Final, Copyright Red Hat, Inc. and individual contributors,
+Infinispan (https://infinispan.org/), 15.0.19.Final, Copyright Red Hat, Inc. and individual contributors,
 Apache License 2.0. This product includes software developed by the Infinispan project.
   The original sources are pinned, unmodified, as the git submodule upstream/ (with its own LICENSE and NOTICE).
-  tests/vectors/ holds bytes recorded from running unmodified Infinispan and JGroups jars; upstream-tools/ holds the
+  tests/vectors/ holds bytes recorded from running unmodified Infinispan 14.0.35.Final and JGroups jars, the version the
+  code was ported from; upstream-tools/ holds the
   programs that record them.
 
 Infinispan ProtoStream (https://github.com/infinispan/protostream), Copyright Red Hat, Inc. and individual

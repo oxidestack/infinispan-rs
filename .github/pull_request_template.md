@@ -9,6 +9,6 @@ CONTRIBUTING.md says how to build, test and write the commits.
       [the commit-message format](https://github.com/oxidestack/infinispan-rs/blob/main/CONTRIBUTING.md#commit-messages)
       and is signed off (`git commit -s`).
 - [ ] A `feat`, `fix`, `perf` or breaking commit carries a `release-note` block.
-- [ ] A change in behaviour comes with a test whose expected values come from Infinispan 14.0.35.Final itself, or the test that
+- [ ] A change in behaviour comes with a test whose expected values come from Infinispan 15.0.19.Final itself, or the test that
       failed before it; never values worked out by hand.
 - [ ] `cargo test`, `make lint` and `make tools-test` pass.

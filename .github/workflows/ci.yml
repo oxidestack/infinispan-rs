@@ -46,7 +46,7 @@ jobs:
           persist-credentials: false
           submodules: false
       # The clustering transport and the cache this crate builds on, sibling checkouts (Cargo.toml's ../jgroups-rs and ../caffeine-rs).
-      - run: git clone --depth 1 --branch v5.2 https://github.com/oxidestack/jgroups.git ../jgroups-rs
+      - run: git clone --depth 1 --branch v5.3 https://github.com/oxidestack/jgroups.git ../jgroups-rs
       - run: git clone --depth 1 https://github.com/oxidestack/caffeine-rs.git ../caffeine-rs
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -70,7 +70,7 @@ jobs:
           persist-credentials: false
           submodules: false
       # The clustering transport and the cache this crate builds on, sibling checkouts (Cargo.toml's ../jgroups-rs and ../caffeine-rs).
-      - run: git clone --depth 1 --branch v5.2 https://github.com/oxidestack/jgroups.git ../jgroups-rs
+      - run: git clone --depth 1 --branch v5.3 https://github.com/oxidestack/jgroups.git ../jgroups-rs
       - run: git clone --depth 1 https://github.com/oxidestack/caffeine-rs.git ../caffeine-rs
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -96,7 +96,7 @@ jobs:
           persist-credentials: false
           submodules: false
       # The clustering transport and the cache this crate builds on, sibling checkouts (Cargo.toml's ../jgroups-rs and ../caffeine-rs).
-      - run: git clone --depth 1 --branch v5.2 https://github.com/oxidestack/jgroups.git ../jgroups-rs
+      - run: git clone --depth 1 --branch v5.3 https://github.com/oxidestack/jgroups.git ../jgroups-rs
       - run: git clone --depth 1 https://github.com/oxidestack/caffeine-rs.git ../caffeine-rs
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -120,7 +120,7 @@ jobs:
           persist-credentials: false
           submodules: false
       # The clustering transport and the cache this crate builds on, sibling checkouts (Cargo.toml's ../jgroups-rs and ../caffeine-rs).
-      - run: git clone --depth 1 --branch v5.2 https://github.com/oxidestack/jgroups.git ../jgroups-rs
+      - run: git clone --depth 1 --branch v5.3 https://github.com/oxidestack/jgroups.git ../jgroups-rs
       - run: git clone --depth 1 https://github.com/oxidestack/caffeine-rs.git ../caffeine-rs
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -144,7 +144,7 @@ jobs:
           persist-credentials: false
           submodules: false
       # The clustering transport and the cache this crate builds on, sibling checkouts (Cargo.toml's ../jgroups-rs and ../caffeine-rs).
-      - run: git clone --depth 1 --branch v5.2 https://github.com/oxidestack/jgroups.git ../jgroups-rs
+      - run: git clone --depth 1 --branch v5.3 https://github.com/oxidestack/jgroups.git ../jgroups-rs
       - run: git clone --depth 1 https://github.com/oxidestack/caffeine-rs.git ../caffeine-rs
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:

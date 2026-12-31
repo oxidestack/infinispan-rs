@@ -1,10 +1,10 @@
 [package]
 name = "infinispan-rs"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
-description = "Unofficial Rust port of the parts of Infinispan 14.0.35.Final that a REPL_SYNC clustered cache reaches: marshalling, consistent hashing, topology, state transfer, listeners"
+description = "Unofficial Rust port of the parts of Infinispan 15.0.19.Final that a REPL_SYNC clustered cache reaches (in progress: the code still behaves as 14.0.35.Final)"
 repository = "https://github.com/oxidestack/infinispan-rs"
 homepage = "https://oxidestack.github.io/infinispan-rs/"
 documentation = "https://docs.rs/infinispan-rs"
@@ -21,12 +21,12 @@ name = "infinispan"
 
 [package.metadata.port]
 upstream = "Infinispan"
-upstream-versions = ["14.0.35.Final"]
+upstream-versions = ["15.0.19.Final"]
 
 [dependencies]
 regex = "1"
 log = "0.4"
-jgroups = { path = "../jgroups-rs", version = "0.1.0" }
+jgroups = { path = "../jgroups-rs", version = "0.2.0" }
 caffeine = { package = "caffeine-rs", path = "../caffeine-rs", version = "0.1.0" }
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "sync", "macros", "time"] }
 

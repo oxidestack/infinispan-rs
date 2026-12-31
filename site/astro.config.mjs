@@ -16,7 +16,7 @@ export default defineConfig({
       title: 'infinispan-rs',
       // PLACEHOLDER: no logo or favicon yet; they go here
       // (`logo: { src: './src/assets/<mark>.svg' }`, `favicon`) once the artwork exists.
-      description: 'An unofficial Rust port of the parts of Infinispan 14.0.35.Final that a clustered REPL_SYNC cache reaches, interoperable with Java nodes on the wire.',
+      description: 'An unofficial Rust port of the parts of Infinispan 15.0.19.Final that a clustered REPL_SYNC cache reaches (in progress).',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/oxidestack/infinispan-rs' }],
       // Each staged page sets its own editUrl to its source file: the default would point at the staged copy,
       // which the next build deletes.

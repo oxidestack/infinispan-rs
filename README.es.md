@@ -3,38 +3,51 @@
 <!-- languages:begin -->
 [English](README.md) · [Русский](README.ru.md) · [中文](README.zh-CN.md) · **Español**
 <!-- languages:end -->
-<!-- translation of README.md: 4582ccd1a52a -->
+<!-- translation of README.md: 1d8b89d77e81 -->
 
-Un port no oficial a Rust de las partes de [Infinispan](https://infinispan.org/) 14.0.35.Final que usa una caché
+Un port no oficial a Rust de las partes de [Infinispan](https://infinispan.org/) 15.0.19.Final que usa una caché
 `REPL_SYNC` en clúster: el envoltorio de bytes de `GlobalMarshaller` y el códec de Java Object Serialization, el hashing
 consistente (MurmurHash3, `SyncConsistentHashFactory`), la topología de la caché y el reequilibrado, la transferencia de
 estado (state transfer), los comandos de escritura y su forma en la red, los listeners de la caché y la expiración, todo
-ello sobre [jgroups](https://github.com/oxidestack/jgroups). Un nodo Rust construido con él se une a un clúster de nodos
-Infinispan reales y habla su protocolo. Infinispan es una marca de sus propietarios; este proyecto no está afiliado al
+ello sobre [jgroups](https://github.com/oxidestack/jgroups).
+**La rama `v15` está en curso:** fija las fuentes de Infinispan 15.0.19.Final y ProtoStream 5.0.14.Final, y su código
+sigue siendo el port de 14.0.35.Final. Un nodo construido con ella todavía no interopera con nodos Infinispan 15.0.19;
+para Infinispan 14.0.35, use la [línea `0.1.x`](#líneas-de-versiones). Infinispan es una marca de sus propietarios; este proyecto no está afiliado al
 proyecto Infinispan ni a Red Hat ni cuenta con su respaldo, y no contiene código fuente de Infinispan traducido
 ([NOTICE](NOTICE)).
 
 Se escribió para [mock-server](https://github.com/oxidestack/mock-server), un MockServer en Rust que debe responder
 exactamente como el original en Java, también cuando varias instancias comparten estado a través de Infinispan.
 
-La versión portada es un hecho sobre el código, no la versión del crate: esta rama porta Infinispan 14.0.35.Final, y el
-crate tiene su propio SemVer.
+## Líneas de versiones
 
-Estado: previo a la primera versión. El crate todavía no está publicado en crates.io; su primera versión será `0.1.0`.
+| Versión del crate | Infinispan | ProtoStream | jgroups | Rama |
+|---|---|---|---|---|
+| `0.1.x` | 14.0.35.Final | 4.6.5.Final | `0.1.x` (JGroups 5.2) | `v14`; también `main` hasta que se publique `0.2.0` |
+| `0.2.x` | 15.0.19.Final | 5.0.14.Final | `0.2.x` (JGroups 5.3) | `v15` |
+
+La versión portada es un hecho sobre el código, no la versión del crate, y el crate tiene su propio SemVer.
+Infinispan 15 cambió el formato en la red, así que los dos ports son dos líneas de versiones: antes de 1.0, Cargo
+considera incompatibles `0.1` y `0.2`, y un requisito `infinispan-rs = "0.1"` nunca toma el port de 15. `main` se queda
+en la línea 14.0.35, donde se etiquetan las versiones `0.1.x`, hasta que el port de 15 esté listo para publicarse;
+entonces `v15` se fusiona en `main` y `0.1.x` continúa en `v14`.
+
+Cada línea se compila contra su propia línea de jgroups, clonada junto a este repositorio como `../jgroups-rs`: `v14`
+contra la rama `v5.2` de jgroups y `v15` contra su `v5.3`. Cargo rechaza la otra, así que para compilar las dos líneas
+use dos directorios, cada uno con su propio `jgroups-rs`.
 
 ## Instalación
 
-Todavía no publicado. Cuando `0.1.0` esté en crates.io, la dependencia será la siguiente; el paquete es
-`infinispan-rs` y el código lo nombra `infinispan`:
+La línea `0.1.x` está en crates.io; el paquete es `infinispan-rs` y el código lo nombra `infinispan`:
 
 ```toml
 [dependencies]
 infinispan-rs = "0.1"
 ```
 
-Hasta entonces se compila desde el código fuente. Sus dependencias de los ports vecinos
-[jgroups](https://github.com/oxidestack/jgroups) y [caffeine-rs](https://github.com/oxidestack/caffeine-rs) son
-dependencias por ruta hasta que se publiquen, así que clónelos junto a este repositorio como `../jgroups-rs` y
+`0.2.0` no está publicada. Para probar esta rama, compílela desde el código fuente con los ports vecinos
+[jgroups](https://github.com/oxidestack/jgroups), en su rama `v5.3`, y
+[caffeine-rs](https://github.com/oxidestack/caffeine-rs) clonados junto a ella como `../jgroups-rs` y
 `../caffeine-rs`. El crate necesita Rust 1.88 o posterior y funciona sobre [Tokio](https://tokio.rs).
 
 ## Ejemplo

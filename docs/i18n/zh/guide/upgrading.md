@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](../../../guide/upgrading.md) · [Русский](../../ru/guide/upgrading.md) · **中文** · [Español](../../es/guide/upgrading.md)
 <!-- languages:end -->
-<!-- translation of docs/guide/upgrading.md: 818ae0bb52ad -->
+<!-- translation of docs/guide/upgrading.md: 36fe8a5e1dd0 -->
 
 如何把项目从它所依赖的 infinispan-rs 版本升级到更新的版本。找到比你当前版本新的每个版本的章节，并按从旧到新的顺序逐一应用：从
 0.1.0 升级到更高版本，意味着要应用中间每个版本的章节，再应用目标版本的章节。无需任何改动的版本也会明确说明。然后一步
@@ -27,10 +27,26 @@ API；新的修订版本（从 0.1.0 到 0.1.1）不会。
    章节中会说明如何检查。
 4. 集群逐个节点升级。每个版本都使用它所移植的 Infinispan 版本的线路协议，因此它的节点、上一个版本的节点以及该 Infinispan 版本的 Java 节点可以组成同一个集群。移植了不同 Infinispan 版本的发布会在 **Action required** 中说明，并解释这对混合集群意味着什么。
 
-## 升级到 X.Y.Z（首个版本，版本号和日期尚未确定）
+## 升级到 0.2.0（尚未发布）
 
-<!-- Placeholder: replace "X.Y.Z" in this heading with the first release's
-     number when it is cut (expected 0.1.0). Every later release gets its own section above this one. -->
+Infinispan 15.0.19.Final 与 ProtoStream 5.0.14.Final 的移植。它在 `v15` 分支上进行中：行为仍然是 14.0.35 移植的行为，本节会随
+每个迁移完成的部分而增加。需要 Infinispan 14.0.35 的项目请继续使用 `0.1.x`。
+
+### Action required
+
+- 按路径构建的检出需要把 jgroups 的 `v5.3` 分支（`0.2.x` 版本线）放在 `../jgroups-rs`。
+- `0.1` 节点组成的集群不能逐个节点升级到 `0.2`：Infinispan 15 和 JGroups 5.3 改变了线路格式。请计划重启整个集群，并且在移植
+  完成之前，不要指望 Java 14.0.35 或 15.0.19 节点能加入本分支的节点。
+
+### Deprecated
+
+无。
+
+### Removed
+
+无。
+
+## 升级到 0.1.0（首个版本，2026-11-19）
 
 infinispan-rs 的首个版本：Infinispan 14.0.35.Final 中集群 `REPL_SYNC` 缓存所用的部分，在线路协议层面与该版本的 Java 节点互通。没有可以升级的旧版本。
 

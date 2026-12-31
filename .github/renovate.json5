@@ -6,7 +6,7 @@
 // Commit, no release note, and the author's DCO sign-off last. The sign-off below names the hosted app's bot; a
 // self-hosted Renovate signs off as its own git author instead.
 //
-// Not here, on purpose: the submodules, the pinned Infinispan 14.0.35.Final sources this crate ports (a re-pin is a
+// Not here, on purpose: the submodules, the pinned Infinispan 15.0.19.Final sources this crate ports (a re-pin is a
 // decision, never an update), and the sibling crates Cargo.toml reaches by path (each is this organisation's
 // own and moves by hand).
 {

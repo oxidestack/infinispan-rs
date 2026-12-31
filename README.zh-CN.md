@@ -3,33 +3,46 @@
 <!-- languages:begin -->
 [English](README.md) · [Русский](README.ru.md) · **中文** · [Español](README.es.md)
 <!-- languages:end -->
-<!-- translation of README.md: 4582ccd1a52a -->
+<!-- translation of README.md: 1d8b89d77e81 -->
 
-[Infinispan](https://infinispan.org/) 14.0.35.Final 中集群 `REPL_SYNC` 缓存所用部分的非官方 Rust 移植：`GlobalMarshaller`
+[Infinispan](https://infinispan.org/) 15.0.19.Final 中集群 `REPL_SYNC` 缓存所用部分的非官方 Rust 移植：`GlobalMarshaller`
 字节封装和 Java Object Serialization 编解码、一致性哈希（MurmurHash3、`SyncConsistentHashFactory`）、缓存拓扑与再平衡、
 状态传输（state transfer）、写命令及其线路格式、缓存监听器和过期，全部运行在 [jgroups](https://github.com/oxidestack/jgroups)
-之上。用它构建的 Rust 节点可以加入由真实 Infinispan 节点组成的集群，并使用它们的线路协议通信。Infinispan 是其所有者的商标；
+之上。
+**`v15` 分支仍在进行中：** 它固定了 Infinispan 15.0.19.Final 和 ProtoStream 5.0.14.Final 的源码，而代码仍是
+14.0.35.Final 的移植。用它构建的节点尚不能与 Infinispan 15.0.19 节点互通；对于 Infinispan 14.0.35，请使用
+[`0.1.x` 版本线](#版本线)。Infinispan 是其所有者的商标；
 本项目与 Infinispan 项目或 Red Hat 没有关联，也未获得其认可，并且不包含翻译过来的 Infinispan 源代码（[NOTICE](NOTICE)）。
 
 它是为 [mock-server](https://github.com/oxidestack/mock-server) 编写的。mock-server 是一个必须与 Java 原版作出完全相同应答的
 Rust 版 MockServer，包括多个实例通过 Infinispan 共享状态的情况。
 
-所移植的版本是代码的属性，而不是 crate 的版本：此分支移植的是 Infinispan 14.0.35.Final，而 crate 有自己的 SemVer 版本号。
+## 版本线
 
-状态：尚未发布。该 crate 还没有在 crates.io 上发布；首个版本将是 `0.1.0`。
+| crate 版本 | Infinispan | ProtoStream | jgroups | 分支 |
+|---|---|---|---|---|
+| `0.1.x` | 14.0.35.Final | 4.6.5.Final | `0.1.x`（JGroups 5.2） | `v14`；在 `0.2.0` 发布之前也包括 `main` |
+| `0.2.x` | 15.0.19.Final | 5.0.14.Final | `0.2.x`（JGroups 5.3） | `v15` |
+
+所移植的版本是代码的属性，而不是 crate 的版本，crate 有自己的 SemVer 版本号。Infinispan 15 改变了线路格式，因此两个移植是两条
+发布线：在 1.0 之前，Cargo 认为 `0.1` 与 `0.2` 不兼容，`infinispan-rs = "0.1"` 的要求永远不会选到 15 的移植。在 15 的移植可以
+发布之前，`main` 停留在 14.0.35 版本线上，`0.1.x` 的版本标签打在那里；之后 `v15` 合并进 `main`，`0.1.x` 在 `v14` 上继续。
+
+每条版本线都针对各自的 jgroups 版本线构建，它检出在本仓库旁边的 `../jgroups-rs`：`v14` 对应 jgroups 的 `v5.2` 分支，`v15`
+对应其 `v5.3` 分支。Cargo 会拒绝另一条，因此要同时构建两条版本线，请使用两个目录，各自带有自己的 `jgroups-rs`。
 
 ## 安装
 
-尚未发布。`0.1.0` 发布到 crates.io 之后，依赖将如下所示；包名为 `infinispan-rs`，在代码中使用 `infinispan`：
+`0.1.x` 版本线已发布到 crates.io；包名为 `infinispan-rs`，在代码中使用 `infinispan`：
 
 ```toml
 [dependencies]
 infinispan-rs = "0.1"
 ```
 
-在此之前需要从源码构建。在 [jgroups](https://github.com/oxidestack/jgroups) 和
-[caffeine-rs](https://github.com/oxidestack/caffeine-rs) 这两个相邻移植发布之前，对它们的依赖是路径依赖，因此请把它们检出到本仓库旁边，
-目录名分别为 `../jgroups-rs` 和 `../caffeine-rs`。该 crate 需要 Rust 1.88 或更高版本，运行在 [Tokio](https://tokio.rs) 之上。
+`0.2.0` 尚未发布。要试用本分支，请从源码构建，并把相邻移植 [jgroups](https://github.com/oxidestack/jgroups)（`v5.3` 分支）和
+[caffeine-rs](https://github.com/oxidestack/caffeine-rs) 检出到本仓库旁边，目录名分别为 `../jgroups-rs` 和
+`../caffeine-rs`。该 crate 需要 Rust 1.88 或更高版本，运行在 [Tokio](https://tokio.rs) 之上。
 
 ## 示例
 

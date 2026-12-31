@@ -4,35 +4,48 @@
 **English** · [Русский](README.ru.md) · [中文](README.zh-CN.md) · [Español](README.es.md)
 <!-- languages:end -->
 
-An unofficial Rust port of the parts of [Infinispan](https://infinispan.org/) 14.0.35.Final that a clustered
+An unofficial Rust port of the parts of [Infinispan](https://infinispan.org/) 15.0.19.Final that a clustered
 `REPL_SYNC` cache reaches: the `GlobalMarshaller` byte envelope and Java Object Serialization codec, consistent hashing
 (MurmurHash3, `SyncConsistentHashFactory`), cache topology and rebalance, state transfer, the write commands and their
-wire form, cache listeners and expiration, all running over [jgroups](https://github.com/oxidestack/jgroups). A Rust
-node built from it joins a cluster of real Infinispan nodes and speaks their wire protocol. Infinispan is a trademark
+wire form, cache listeners and expiration, all running over [jgroups](https://github.com/oxidestack/jgroups).
+**This branch, `v15`, is in progress:** it pins the sources of Infinispan 15.0.19.Final and ProtoStream 5.0.14.Final,
+and its code is still the port of 14.0.35.Final. A node built from it does not interoperate with Infinispan 15.0.19
+nodes yet; for Infinispan 14.0.35, use the [`0.1.x` line](#version-lines). Infinispan is a trademark
 of its owners; this project is not affiliated with or endorsed by the Infinispan project or Red Hat, and carries no
 translated Infinispan source ([NOTICE](NOTICE)).
 
 It was written for [mock-server](https://github.com/oxidestack/mock-server), a Rust MockServer that must answer
 exactly as the Java original does, including when several instances share state through Infinispan.
 
-The ported version is a fact about the code, not the crate's version: this branch ports Infinispan 14.0.35.Final, and
-the crate has its own SemVer.
+## Version lines
 
-Status: pre-release. The crate is not published on crates.io yet; its first release will be `0.1.0`.
+| Crate version | Infinispan | ProtoStream | jgroups | Branch |
+|---|---|---|---|---|
+| `0.1.x` | 14.0.35.Final | 4.6.5.Final | `0.1.x` (JGroups 5.2) | `v14`; also `main` until `0.2.0` is released |
+| `0.2.x` | 15.0.19.Final | 5.0.14.Final | `0.2.x` (JGroups 5.3) | `v15` |
+
+The ported version is a fact about the code, not the crate's version, and the crate has its own SemVer. Infinispan 15
+changed the wire form, so the two ports are two release lines: before 1.0, Cargo treats `0.1` and `0.2` as
+incompatible, and an `infinispan-rs = "0.1"` requirement never picks up the 15 port. `main` stays on the 14.0.35 line,
+where `0.1.x` releases are tagged, until the 15 port is ready to release; `v15` is then merged into `main` and `0.1.x`
+continues on `v14`.
+
+Each line builds against its own jgroups line, checked out next to this repository as `../jgroups-rs`: `v14` against
+jgroups' `v5.2` branch, `v15` against its `v5.3`. Cargo refuses the other one, so to build both lines keep two
+directories, each with its own `jgroups-rs`.
 
 ## Install
 
-Not published yet. Once `0.1.0` is on crates.io, the dependency will be the following; the package is `infinispan-rs`
-and the code names it `infinispan`:
+The `0.1.x` line is on crates.io; the package is `infinispan-rs` and the code names it `infinispan`:
 
 ```toml
 [dependencies]
 infinispan-rs = "0.1"
 ```
 
-Until then it is built from source. Its dependencies on the sibling ports
-[jgroups](https://github.com/oxidestack/jgroups) and [caffeine-rs](https://github.com/oxidestack/caffeine-rs) are path
-dependencies until those are published, so check them out next to this repository as `../jgroups-rs` and
+`0.2.0` is not published. To try this branch, build it from source with the sibling ports
+[jgroups](https://github.com/oxidestack/jgroups), on its `v5.3` branch, and
+[caffeine-rs](https://github.com/oxidestack/caffeine-rs) checked out next to it as `../jgroups-rs` and
 `../caffeine-rs`. The crate needs Rust 1.88 or later and runs on [Tokio](https://tokio.rs).
 
 ## Example

@@ -30,10 +30,28 @@ The versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
    here; the others are behaviour, and the section says how to check for them.
 4. A cluster is upgraded one node at a time. Every release speaks the wire protocol of the Infinispan version it ports, so its nodes, those of the release before it and Java nodes of that Infinispan version form one cluster. A release that ports a different Infinispan version says so under **Action required**, with what that means for a mixed cluster.
 
-## Upgrading to X.Y.Z (first release, version and date not yet set)
+## Upgrading to 0.2.0 (not released yet)
 
-<!-- Placeholder: replace "X.Y.Z" in this heading and the Unreleased heading of CHANGELOG.md with the first release's
-     number when it is cut (expected 0.1.0). Every later release gets its own section above this one. -->
+The port of Infinispan 15.0.19.Final, with ProtoStream 5.0.14.Final. It is in progress on the `v15` branch: the
+behaviour is still that of the 14.0.35 port, and this section grows with each part that moves. A project that needs
+Infinispan 14.0.35 stays on `0.1.x`.
+
+### Action required
+
+- A checkout built by path needs jgroups' `v5.3` branch (the `0.2.x` line) as `../jgroups-rs`.
+- A cluster of `0.1` nodes is not upgraded to `0.2` one node at a time: Infinispan 15 and JGroups 5.3 change the wire
+  forms. Plan to restart the whole cluster, and do not count on Java 14.0.35 or 15.0.19 nodes joining a node of this
+  branch while the port is in progress.
+
+### Deprecated
+
+Nothing.
+
+### Removed
+
+Nothing.
+
+## Upgrading to 0.1.0 (first release, 2026-11-19)
 
 The first release of infinispan-rs: the parts of Infinispan 14.0.35.Final that a clustered `REPL_SYNC` cache reaches, interoperating with Java nodes of that version on the wire. There is nothing to upgrade from.
 

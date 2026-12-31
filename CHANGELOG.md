@@ -12,6 +12,19 @@ required, Features, Bug fixes, Performance and Other changes. The versions follo
 The changes since the last release are the release notes of the commits after its tag; a release gathers them into
 its section below.
 
+The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on the `v15` branch. `0.1.x`, the port of
+14.0.35.Final, continues on `v14`.
+
+### Action required
+
+- A checkout built by path needs jgroups' `v5.3` branch (`0.2.x`) as `../jgroups-rs`, and `0.1` and `0.2` nodes do not
+  share a cluster: see [upgrading](docs/guide/upgrading.md).
+
+### Other changes
+
+- The upstream sources are pinned to Infinispan 15.0.19.Final and ProtoStream 5.0.14.Final. The code and the recorded
+  vectors are still those of 14.0.35.Final.
+
 ## [0.1.0] - 2026-11-19
 
 The first release, published to crates.io from the commit tagged `v0.1.0`. It has no earlier version to upgrade from.

@@ -1,8 +1,9 @@
-//! An unofficial Rust port of the parts of [Infinispan](https://infinispan.org/) 14.0.35.Final that a clustered
+//! An unofficial Rust port of the parts of [Infinispan](https://infinispan.org/) 15.0.19.Final that a clustered
 //! `REPL_SYNC` cache reaches: marshalling, consistent hashing, cache topology and rebalance, state transfer, the
-//! write commands, listeners and expiration, over the [`jgroups`] crate's channel. A node built from it joins a
-//! cluster of Java Infinispan nodes and speaks their wire protocol; the byte forms are checked against vectors
-//! recorded from the real Infinispan.
+//! write commands, listeners and expiration, over the [`jgroups`] crate's channel. **The port of 15.0.19 is in
+//! progress:** the code still behaves as Infinispan 14.0.35.Final, its byte forms are checked against vectors recorded
+//! from the real 14.0.35.Final, and the Java classes it cites are that version's. It does not interoperate with
+//! Infinispan 15.0.19 nodes yet; the `0.1.x` releases are the 14.0.35 port.
 //!
 //! # Example
 //!

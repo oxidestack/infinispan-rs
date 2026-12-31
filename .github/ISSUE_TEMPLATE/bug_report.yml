@@ -49,7 +49,7 @@ body:
     attributes:
       label: What you expected
       description: >-
-        What Infinispan 14.0.35.Final answers to the same input, if you can run it: a difference from Infinispan is the
+        What Infinispan 15.0.19.Final answers to the same input, if you can run it: a difference from Infinispan is the
         most useful report there is.
     validations:
       required: true
