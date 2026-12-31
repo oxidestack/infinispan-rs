@@ -88,7 +88,7 @@ impl StateTransferManager {
                 None
             }
             CacheRpcPayload::StateResponse(r) => {
-                self.consumer.apply_state(origin, r.topology_id, r.push_transfer, r.chunks).await;
+                self.consumer.apply_state(origin, r.topology_id, r.chunks).await;
                 None
             }
             _ => None,

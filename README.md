@@ -87,7 +87,7 @@ make public-check             # the publication gate
 make site                     # the documentation site
 ```
 
-The vectors in `tests/vectors/` are committed; regenerating them needs JDK 17 and Maven (see
+The vectors in `tests/vectors/` are committed; regenerating them needs Docker (see
 [tests/vectors/README.md](tests/vectors/README.md)), running the tests does not. [CONTRIBUTING.md](CONTRIBUTING.md)
 says how to contribute; commits are signed off (DCO).
 

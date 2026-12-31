@@ -60,7 +60,7 @@ pub const DEFAULT_REMOTE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Why a cache operation failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CacheError {
-    /// `org.infinispan.util.concurrent.TimeoutException`.
+    /// `org.infinispan.commons.TimeoutException`.
     Timeout(String),
     /// `SuspectException`.
     Suspect(String),

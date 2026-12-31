@@ -1,4 +1,4 @@
-//! Port of `CacheTopology` and its `Phase` (core 14.0.35.Final, `topology/CacheTopology.java`),
+//! Port of `CacheTopology` and its `Phase` (core 15.0.19.Final, `topology/CacheTopology.java`),
 //! plus the `ConsistentHash` the REPL port can carry.
 
 use super::wire::{ID_NULL, ObjectInput, ObjectOutput, Reusable};
@@ -19,33 +19,30 @@ pub const INITIAL_REBALANCE_ID: i32 = 1;
 pub enum Phase {
     /// `NO_REBALANCE`: no rebalance is in progress; reads and writes go to the current owners.
     NoRebalance = 0,
-    /// `TRANSITORY`: a topology installed only to reach the next one (after a merge).
-    Transitory = 1,
     /// `CONFLICT_RESOLUTION`: conflicts between partitions are being resolved.
-    ConflictResolution = 2,
+    ConflictResolution = 1,
     /// `READ_OLD_WRITE_ALL`: state is transferred; reads go to the old owners, writes to old and new.
-    ReadOldWriteAll = 3,
+    ReadOldWriteAll = 2,
     /// `READ_ALL_WRITE_ALL`: reads and writes go to old and new owners.
-    ReadAllWriteAll = 4,
+    ReadAllWriteAll = 3,
     /// `READ_NEW_WRITE_ALL`: reads go to the new owners, writes to old and new.
-    ReadNewWriteAll = 5,
+    ReadNewWriteAll = 4,
 }
 
 impl Phase {
     /// `Phase.isRebalance`.
     pub fn is_rebalance(self) -> bool {
-        matches!(self, Phase::Transitory | Phase::ReadOldWriteAll)
+        self == Phase::ReadOldWriteAll
     }
 
     /// `Phase.valueOf(int)`.
     pub fn from_ordinal(o: u8) -> Result<Phase> {
         Ok(match o {
             0 => Phase::NoRebalance,
-            1 => Phase::Transitory,
-            2 => Phase::ConflictResolution,
-            3 => Phase::ReadOldWriteAll,
-            4 => Phase::ReadAllWriteAll,
-            5 => Phase::ReadNewWriteAll,
+            1 => Phase::ConflictResolution,
+            2 => Phase::ReadOldWriteAll,
+            3 => Phase::ReadAllWriteAll,
+            4 => Phase::ReadNewWriteAll,
             other => return Err(Error::Malformed(format!("Unknown enum. ordinal {other}"))),
         })
     }
@@ -54,7 +51,6 @@ impl Phase {
     pub fn name(self) -> &'static str {
         match self {
             Phase::NoRebalance => "NO_REBALANCE",
-            Phase::Transitory => "TRANSITORY",
             Phase::ConflictResolution => "CONFLICT_RESOLUTION",
             Phase::ReadOldWriteAll => "READ_OLD_WRITE_ALL",
             Phase::ReadAllWriteAll => "READ_ALL_WRITE_ALL",
@@ -160,7 +156,7 @@ impl CacheTopology {
     pub fn read_consistent_hash(&self) -> Option<&ConsistentHash> {
         match self.phase {
             Phase::ConflictResolution | Phase::NoRebalance | Phase::ReadOldWriteAll => self.current_ch.as_ref(),
-            Phase::Transitory | Phase::ReadNewWriteAll => self.pending_ch.as_ref(),
+            Phase::ReadNewWriteAll => self.pending_ch.as_ref(),
             Phase::ReadAllWriteAll => self.union_ch.as_ref(),
         }
     }
@@ -169,7 +165,6 @@ impl CacheTopology {
     pub fn write_consistent_hash(&self) -> Option<&ConsistentHash> {
         match self.phase {
             Phase::ConflictResolution | Phase::NoRebalance => self.current_ch.as_ref(),
-            Phase::Transitory => self.pending_ch.as_ref(),
             Phase::ReadOldWriteAll | Phase::ReadAllWriteAll | Phase::ReadNewWriteAll => self.union_ch.as_ref(),
         }
     }
@@ -211,10 +206,10 @@ impl ObjectOutput {
             o.write_consistent_hash(t2.current_ch.as_ref());
             o.write_consistent_hash(t2.pending_ch.as_ref());
             o.write_consistent_hash(t2.union_ch.as_ref());
-            o.write_immutable_address_list(&t2.actual_members);
+            o.write_address_list(&t2.actual_members);
             match &t2.persistent_uuids {
                 None => o.write_null(),
-                Some(u) => o.write_array_list_of_addresses(u),
+                Some(u) => o.write_address_list(u),
             }
             marshall_enum_ordinal(&mut o.w, Some(t2.phase as u8));
         });

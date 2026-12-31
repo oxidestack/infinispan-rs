@@ -3,6 +3,9 @@ package gen;
 import java.io.PrintWriter;
 import java.util.concurrent.TimeUnit;
 
+import org.infinispan.interceptors.AsyncInterceptorChain;
+import org.infinispan.factories.ComponentRegistry;
+import org.infinispan.factories.GlobalComponentRegistry;
 import org.infinispan.Cache;
 import org.infinispan.commands.VisitableCommand;
 import org.infinispan.commands.remote.ClusteredGetCommand;
@@ -65,15 +68,16 @@ public class WriteCommandVectorGen {
    }
 
    public static void main(String[] args) throws Throwable {
+      Salt.pin();
       GlobalConfigurationBuilder g = new GlobalConfigurationBuilder().nonClusteredDefault();
       g.serialization().marshaller(new JavaSerializationMarshaller()).allowList().addRegexp(".*");
       try (PrintWriter pw = new PrintWriter(args[0], "UTF-8")) {
          out = pw;
          DefaultCacheManager cm = new DefaultCacheManager(g.build());
-         marshaller = (GlobalMarshaller) cm.getGlobalComponentRegistry().getComponent(StreamingMarshaller.class, KnownComponentNames.INTERNAL_MARSHALLER);
+         marshaller = (GlobalMarshaller) GlobalComponentRegistry.of(cm).getComponent(StreamingMarshaller.class, KnownComponentNames.INTERNAL_MARSHALLER);
          cm.defineConfiguration("c", new ConfigurationBuilder().build());
          Cache<String, VersionedWrapper<String>> cache = cm.getCache("c");
-         cache.getAdvancedCache().getAsyncInterceptorChain().addInterceptorAfter(new Capture(), VersionInterceptor.class);
+         ComponentRegistry.componentOf(cache, AsyncInterceptorChain.class).addInterceptorAfter(new Capture(), VersionInterceptor.class);
          InfinispanKeyValueStore<String> store = new InfinispanKeyValueStore<>(cache);
 
          label = "put:plain";
@@ -111,7 +115,7 @@ public class WriteCommandVectorGen {
          out.println("resp:unsuccessful-null\t" + hex(UnsuccessfulResponse.create(null)));
          out.println("resp:unsuccessful-false\t" + hex(UnsuccessfulResponse.create(Boolean.FALSE)));
 
-         out.println("resp:exception-timeout\t" + hex(new org.infinispan.remoting.responses.ExceptionResponse(new org.infinispan.util.concurrent.TimeoutException("ISPN000299: Unable to acquire lock after 10 seconds for key k and requestor r"))));
+         out.println("resp:exception-timeout\t" + hex(new org.infinispan.remoting.responses.ExceptionResponse(new org.infinispan.commons.TimeoutException("ISPN000299: Unable to acquire lock after 10 seconds for key k and requestor r"))));
          out.println("resp:exception-outdated-same\t" + hex(new org.infinispan.remoting.responses.ExceptionResponse(org.infinispan.statetransfer.OutdatedTopologyException.RETRY_SAME_TOPOLOGY)));
          out.println("resp:exception-outdated-next\t" + hex(new org.infinispan.remoting.responses.ExceptionResponse(org.infinispan.statetransfer.OutdatedTopologyException.RETRY_NEXT_TOPOLOGY)));
          // what a ClusteredGetCommand answers with (InternalCacheValue inside a SuccessfulResponse)

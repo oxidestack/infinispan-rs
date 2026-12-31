@@ -302,7 +302,7 @@ impl PhaseConfirmingHandler {
                 Some(h) => Some(h.on_topology(topology, is_rebalance).await),
                 None => None,
             };
-            if matches!(phase, Phase::Transitory | Phase::ReadOldWriteAll | Phase::ReadAllWriteAll | Phase::ReadNewWriteAll) {
+            if matches!(phase, Phase::ReadOldWriteAll | Phase::ReadAllWriteAll | Phase::ReadNewWriteAll) {
                 tokio::spawn(async move {
                     if let Some(t) = transfer {
                         t.await;

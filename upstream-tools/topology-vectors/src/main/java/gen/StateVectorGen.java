@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+import org.infinispan.factories.GlobalComponentRegistry;
 import org.infinispan.Cache;
 import org.infinispan.commands.statetransfer.StateResponseCommand;
 import org.infinispan.commands.statetransfer.StateTransferCancelCommand;
@@ -81,12 +82,13 @@ public class StateVectorGen {
    }
 
    public static void main(String[] args) throws Throwable {
+      Salt.pin();
       GlobalConfigurationBuilder g = new GlobalConfigurationBuilder().nonClusteredDefault();
       g.serialization().marshaller(new JavaSerializationMarshaller()).allowList().addRegexp(".*");
       try (PrintWriter pw = new PrintWriter(args[0], "UTF-8")) {
          out = pw;
          DefaultCacheManager cm = new DefaultCacheManager(g.build());
-         marshaller = (GlobalMarshaller) cm.getGlobalComponentRegistry().getComponent(StreamingMarshaller.class, KnownComponentNames.INTERNAL_MARSHALLER);
+         marshaller = (GlobalMarshaller) GlobalComponentRegistry.of(cm).getComponent(StreamingMarshaller.class, KnownComponentNames.INTERNAL_MARSHALLER);
 
          StateTransferStartCommand start = new StateTransferStartCommand(CACHE, 7, all());
          out.println("start:all\t" + hex(start));
@@ -104,10 +106,10 @@ public class StateVectorGen {
          List<InternalCacheEntry<?, ?>> immortal = new ArrayList<>();
          immortal.add(new ImmortalCacheEntry("k1", vw("v1", 1)));
          immortal.add(new ImmortalCacheEntry("k2", vw("v2", 2)));
-         out.println("chunk:immortal-two\t" + hex(new StateResponseCommand(CACHE, 7, chunks(new StateChunk(11, immortal, false)), true, false)));
-         out.println("chunk:immortal-last\t" + hex(new StateResponseCommand(CACHE, 7, chunks(new StateChunk(11, immortal, true)), true, false)));
-         out.println("chunk:empty-last\t" + hex(new StateResponseCommand(CACHE, 7, chunks(new StateChunk(3, Collections.emptyList(), true)), true, false)));
-         out.println("chunk:empty-arraylist-last\t" + hex(new StateResponseCommand(CACHE, 7, chunks(new StateChunk(3, new ArrayList<InternalCacheEntry<?, ?>>(), true)), true, false)));
+         out.println("chunk:immortal-two\t" + hex(new StateResponseCommand(CACHE, 7, chunks(new StateChunk(11, immortal, false)), true)));
+         out.println("chunk:immortal-last\t" + hex(new StateResponseCommand(CACHE, 7, chunks(new StateChunk(11, immortal, true)), true)));
+         out.println("chunk:empty-last\t" + hex(new StateResponseCommand(CACHE, 7, chunks(new StateChunk(3, Collections.emptyList(), true)), true)));
+         out.println("chunk:empty-arraylist-last\t" + hex(new StateResponseCommand(CACHE, 7, chunks(new StateChunk(3, new ArrayList<InternalCacheEntry<?, ?>>(), true)), true)));
          List<InternalCacheEntry<?, ?>> mixed = new ArrayList<>();
          mixed.add(new ImmortalCacheEntry("a", "plain"));
          mixed.add(new MortalCacheEntry("m", vw("mortal", 3), 10_000, 1_700_000_000_123L));
@@ -117,15 +119,15 @@ public class StateVectorGen {
          mixed.add(new MetadataMortalCacheEntry("mm", "v", versionedMortal, 1_700_000_000_789L));
          mixed.add(new org.infinispan.container.entries.metadata.MetadataTransientCacheEntry("mt", "v", new EmbeddedMetadata.Builder().maxIdle(7_000).version(new NumericVersion(6)).build(), 1_700_000_000_321L));
          mixed.add(new org.infinispan.container.entries.metadata.MetadataTransientMortalCacheEntry("mtm", "v", new EmbeddedMetadata.Builder().lifespan(8_000).maxIdle(7_000).version(new NumericVersion(6)).build(), 1_700_000_000_321L, 1_700_000_000_654L));
-         out.println("chunk:every-entry-kind\t" + hex(new StateResponseCommand(CACHE, 8, chunks(new StateChunk(200, mixed, true)), true, false)));
+         out.println("chunk:every-entry-kind\t" + hex(new StateResponseCommand(CACHE, 8, chunks(new StateChunk(200, mixed, true)), true)));
          // several segments in one command: HashMap<Integer,..>.values() order
          List<InternalCacheEntry<?, ?>> one = new ArrayList<>();
          one.add(new ImmortalCacheEntry("x", "y"));
          out.println("chunk:segments-order\t" + hex(new StateResponseCommand(CACHE, 7, chunks(
                new StateChunk(255, Collections.emptyList(), true), new StateChunk(0, Collections.emptyList(), true),
                new StateChunk(17, one, false), new StateChunk(16, Collections.emptyList(), true), new StateChunk(256 + 3, Collections.emptyList(), true),
-               new StateChunk(1, one, true)), true, false)));
-         out.println("chunk:push-no-apply\t" + hex(new StateResponseCommand(CACHE, 7, chunks(new StateChunk(11, immortal, true)), false, true)));
+               new StateChunk(1, one, true)), true)));
+         out.println("chunk:no-apply\t" + hex(new StateResponseCommand(CACHE, 7, chunks(new StateChunk(11, immortal, true)), false)));
          cm.stop();
 
          probe();

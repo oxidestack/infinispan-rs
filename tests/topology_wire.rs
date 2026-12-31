@@ -1,5 +1,5 @@
 //! Topology objects, commands and responses against tests/vectors/topology_wire.hex: bytes the real
-//! Infinispan 14.0.35.Final `GlobalMarshaller` wrote for the unmodified Java classes
+//! Infinispan 15.0.19.Final `GlobalMarshaller` wrote for the unmodified Java classes
 //! (upstream-tools/generate-topology-vectors.sh).
 
 mod common;
@@ -27,13 +27,15 @@ fn topology_bytes(t: &CacheTopology) -> Vec<u8> {
 fn cache_topology_matches_java_in_every_phase_and_round_trips() {
     let cases: Vec<(&str, CacheTopology)> = vec![
         ("topology:stable", stable()),
-        ("topology:READ_OLD_WRITE_ALL", rebalancing(Phase::ReadOldWriteAll, 4)),
-        ("topology:READ_ALL_WRITE_ALL", rebalancing(Phase::ReadAllWriteAll, 5)),
-        ("topology:READ_NEW_WRITE_ALL", rebalancing(Phase::ReadNewWriteAll, 6)),
+        ("topology:NO_REBALANCE", rebalancing(Phase::NoRebalance, 4)),
+        ("topology:CONFLICT_RESOLUTION", rebalancing(Phase::ConflictResolution, 5)),
+        ("topology:READ_OLD_WRITE_ALL", rebalancing(Phase::ReadOldWriteAll, 6)),
+        ("topology:READ_ALL_WRITE_ALL", rebalancing(Phase::ReadAllWriteAll, 7)),
+        ("topology:READ_NEW_WRITE_ALL", rebalancing(Phase::ReadNewWriteAll, 8)),
     ];
     for (name, t) in cases {
         let java = vector(name);
-        assert_eq!(hex(&topology_bytes(&t)), hex(&java), "{name}");
+        assert_eq!(hex(&canonical_maps(&topology_bytes(&t))), hex(&canonical_maps(&java)), "{name}");
         let mut i = ObjectInput::new(&java);
         let back = i.read_cache_topology().unwrap().unwrap();
         assert_eq!(back, t, "{name}");
@@ -49,7 +51,7 @@ fn cache_join_info_matches_java() {
         let java = vector(name);
         let mut o = ObjectOutput::new();
         o.write_cache_join_info(Some(&join_info(checksum)));
-        assert_eq!(hex(&o.into_bytes()), hex(&java), "{name}");
+        assert_eq!(hex(&canonical_maps(&o.into_bytes())), hex(&canonical_maps(&java)), "{name}");
         let mut i = ObjectInput::new(&java);
         assert_eq!(i.read_cache_join_info().unwrap().unwrap(), join_info(checksum));
     }
@@ -111,8 +113,10 @@ fn commands_match_java_and_round_trip() {
     ];
     for (name, c) in cmds {
         let java = vector(name);
-        assert_eq!(hex(&c.to_bytes()), hex(&java), "{name}");
-        assert_eq!(TopologyCommand::from_bytes(&java).unwrap(), c, "{name}");
+        assert_eq!(hex(&canonical_maps(&c.to_bytes())), hex(&canonical_maps(&java)), "{name}");
+        let back = TopologyCommand::from_bytes(&java).unwrap();
+        assert_eq!(back, c, "{name}");
+        assert_eq!(hex(&back.to_bytes()), hex(&java), "re-serialise {name}");
     }
 }
 
@@ -133,7 +137,7 @@ fn responses_match_java_and_round_trip() {
         ("resp:exception-cache", Response::Exception { kind: ExceptionKind::CacheException, message: Some("plain failure".into()) }),
         (
             "resp:exception-lifecycle",
-            Response::Exception { kind: ExceptionKind::Generic(ILLEGAL_LIFECYCLE_STATE_EXCEPTION), message: None },
+            Response::Exception { kind: ExceptionKind::IllegalLifecycleState, message: None },
         ),
         ("resp:exception-suspect", Response::Exception { kind: ExceptionKind::SuspectException, message: Some("gone".into()) }),
         ("resp:manager", Response::Successful(Some(Box::new(ResponseValue::ManagerStatus(manager()))))),
@@ -142,9 +146,13 @@ fn responses_match_java_and_round_trip() {
         let java = vector(name);
         let mut o = ObjectOutput::new();
         o.write_response(&r);
-        assert_eq!(hex(&o.into_bytes()), hex(&java), "{name}");
+        assert_eq!(hex(&canonical_maps(&o.into_bytes())), hex(&canonical_maps(&java)), "{name}");
         let mut i = ObjectInput::new(&java);
-        assert_eq!(i.read_response().unwrap(), r, "{name}");
+        let back = i.read_response().unwrap();
+        assert_eq!(back, r, "{name}");
         assert_eq!(i.r.remaining(), 0, "{name}");
+        let mut o = ObjectOutput::new();
+        o.write_response(&back);
+        assert_eq!(hex(&o.into_bytes()), hex(&java), "re-serialise {name}");
     }
 }

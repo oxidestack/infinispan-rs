@@ -104,7 +104,7 @@ async fn the_joiner_requests_all_256_segments_and_every_segment_ends_with_a_last
     for (from, to, cmd) in &seen {
         if let CacheRpcPayload::StateResponse(r) = &cmd.payload {
             assert_eq!((from, to), (&c.address(0), &c.address(idx)));
-            assert!(r.apply_state && !r.push_transfer);
+            assert!(r.apply_state);
             for ch in &r.chunks {
                 entries += ch.entries.len();
                 if ch.is_last {

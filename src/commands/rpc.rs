@@ -34,8 +34,7 @@ pub struct StateTransferSegments {
     pub segments: IntSet,
 }
 
-/// `StateResponseCommand` (`commands/statetransfer/StateResponseCommand.java:104-116`): `pushTransfer`,
-/// the chunks as a collection, `applyState`, then the topology id.
+/// `StateResponseCommand` (`commands/statetransfer/StateResponseCommand.java`, 15.0.19.Final): the chunks as a collection, `applyState`, then the topology id.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StateResponse {
     /// The topology the state belongs to.
@@ -44,8 +43,6 @@ pub struct StateResponse {
     pub chunks: Vec<StateChunk>,
     /// Whether the receiver applies the state to its data container.
     pub apply_state: bool,
-    /// Whether the provider pushed the state rather than the consumer pulling it.
-    pub push_transfer: bool,
 }
 
 /// `ClusteredGetCommand` (`commands/remote/ClusteredGetCommand.java:57-145`).
@@ -150,7 +147,6 @@ impl CacheRpcCommand {
                 o.w.write_int(c.topology_id);
             }
             CacheRpcPayload::StateResponse(c) => {
-                o.w.write_boolean(c.push_transfer);
                 marshall_size(&mut o.w, c.chunks.len() as i32);
                 for chunk in &c.chunks {
                     o.write_state_chunk(chunk);
@@ -188,12 +184,11 @@ impl CacheRpcCommand {
                 if id == STATE_TRANSFER_START_COMMAND_ID { CacheRpcPayload::StateStart(c) } else { CacheRpcPayload::StateCancel(c) }
             }
             STATE_RESPONSE_COMMAND_ID => {
-                let push_transfer = i.r.read_boolean()?;
                 let n = unmarshall_size(&mut i.r)?;
                 let chunks = (0..n.max(0)).map(|_| i.read_state_chunk()).collect::<Result<Vec<_>>>()?;
                 let apply_state = i.r.read_boolean()?;
                 let topology_id = i.r.read_int()?;
-                CacheRpcPayload::StateResponse(StateResponse { topology_id, chunks, apply_state, push_transfer })
+                CacheRpcPayload::StateResponse(StateResponse { topology_id, chunks, apply_state })
             }
             other => return Err(Error::UnknownTag { what: "cache rpc command id", value: other as i64 }),
         };

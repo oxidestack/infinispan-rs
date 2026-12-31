@@ -60,6 +60,7 @@ public class SyncChVectorGen {
    }
 
    public static void main(String[] args) throws Exception {
+      Salt.pin();
       SyncConsistentHashFactory f = new SyncConsistentHashFactory();
       float[][] cfs = {null, null, null};
       try (PrintWriter out = new PrintWriter(args[0], "UTF-8")) {

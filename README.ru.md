@@ -87,7 +87,7 @@ make public-check             # the publication gate
 make site                     # the documentation site
 ```
 
-Векторы в `tests/vectors/` закоммичены; для их пересоздания нужны JDK 17 и Maven (см.
+Векторы в `tests/vectors/` закоммичены; для их пересоздания нужен Docker (см.
 [tests/vectors/README.md](tests/vectors/README.md)), для запуска тестов — нет. Как внести вклад, описано в
 [CONTRIBUTING.md](CONTRIBUTING.md); коммиты подписываются (DCO).
 

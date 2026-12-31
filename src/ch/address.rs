@@ -73,11 +73,6 @@ impl CapacityFactors {
         CapacityFactors(order.into_iter().map(|i| entries[i].clone()).collect())
     }
 
-    /// `new HashMap<>(this)`: re-inserts in this map's iteration order into a copy-sized table.
-    pub fn copied(&self) -> Self {
-        Self::java_hash_map(self.0.clone(), HashMapInit::CopyOf(self.0.len()))
-    }
-
     /// The capacity factor of `a`.
     pub fn get(&self, a: &Address) -> Option<f32> {
         self.0.iter().find(|(k, _)| k == a).map(|(_, v)| *v)

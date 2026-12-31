@@ -18,8 +18,8 @@ Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 The measure of a change is the real Infinispan (15.0.19.Final on this branch, 14.0.35.Final on `v14`): where this crate and Infinispan
 disagree on behaviour a client can see, Infinispan is right. The upstream sources are pinned read-only under
 `upstream/` (a git submodule), and the vectors in `tests/vectors/` are recorded from it, never worked out by hand.
-On this branch the vectors, the recording tools and the Java class citations in the code are still 14.0.35.Final's until
-each part is ported.
+On this branch the vectors and the recording tools are 15.0.19.Final's; the Java class citations in the code are still
+14.0.35.Final's until each part is ported.
 
 ## Build and test
 
