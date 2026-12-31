@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds the JVM side of tests/topology_java_interop.rs into <cargo target dir>/interop/ (dependencies resolved
 # through Maven from topology-vectors/pom.xml, InteropNode.java and MockServer's VersionedWrapper
-# compiled from the pinned submodule) and prints two lines on stdout: the JAVA_HOME of a JDK 17, then
+# compiled from a MockServer checkout) and prints two lines on stdout: the JAVA_HOME, then
 # the class path. Only InteropNode.java (and what it references) is compiled, so an unrelated vector
-# generator that does not build cannot break it. Needs JDK 17 and Maven.
+# generator that does not build cannot break it. Runs inside the container of run-interop-tests.sh (JDK and Maven).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,9 +20,10 @@ else
 fi
 MS="${MOCKSERVER_SRC:-$ROOT/../../upstream/mockserver/mockserver}"  # the `mockserver` directory of a MockServer 8.0.0 checkout; the default is the layout of a consumer that has this crate under crates/
 
-JAVA_HOME="$(/usr/libexec/java_home -v 17)"  # JDK 25 removed Subject.getSubject, which infinispan-core 14 calls
-export JAVA_HOME
-export PATH="$JAVA_HOME/bin:$PATH"
+if [[ -z ${INFINISPAN_RS_IN_CONTAINER:-} ]]; then
+  echo "build-interop-node.sh: run upstream-tools/run-interop-tests.sh, which supplies the JDK in a container" >&2
+  exit 1
+fi
 mkdir -p "$OUT/libs"
 if ! ls "$OUT"/libs/infinispan-core-*.jar >/dev/null 2>&1; then
   mvn -q -f "$TV/pom.xml" dependency:copy-dependencies -DoutputDirectory="$OUT/libs" >&2

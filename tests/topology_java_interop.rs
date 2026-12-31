@@ -1,8 +1,8 @@
-//! Live interop: a Rust node and a real Infinispan 14.0.35.Final node (a JVM running
-//! `gen.InteropNode`, JGroups 5.2.28) in one cluster, in both join orders. Run it with
-//! `upstream-tools/run-interop-tests.sh` or a plain `cargo test` (needs JDK 17 and Maven; both sides bind
-//! free loopback ports the test picks and hands to the JVM; `upstream-tools/build-interop-node.sh` builds
-//! the JVM side on first use).
+//! Live interop: a Rust node and a real Infinispan 15.0.19.Final node (a JVM running
+//! `gen.InteropNode`) in one cluster, in both join orders. Run it with `upstream-tools/run-interop-tests.sh`,
+//! which puts both in one container; a plain `cargo test` on a host skips it (both sides bind free loopback
+//! ports the test picks and hands to the JVM; `upstream-tools/build-interop-node.sh` builds the JVM side on
+//! first use).
 //! Set `INFINISPAN_RS_INTEROP_LOG_DIR` to keep the JVM's stderr as `java-<port>.log` there.
 //!
 //! - Java coordinator, Rust joiner: the Rust node sends `CacheJoinCommand`, receives the
@@ -54,12 +54,16 @@ fn free_port() -> u16 {
 }
 const CACHE: &str = "interop-cache";
 
-/// The JVM side needs MockServer's sources (`VersionedWrapper`, `Blob`): the checkout `MOCKSERVER_SRC` names, or the
-/// `../../upstream/mockserver/mockserver` of a consumer that has this crate under `crates/`. Without them (or a
-/// prebuilt `INFINISPAN_RS_INTEROP_CP`) the live interop tests skip.
+/// The JVM side needs the JDK of run-interop-tests.sh's container and MockServer's sources (`VersionedWrapper`,
+/// `Blob`): the checkout `MOCKSERVER_SRC` names. Without them (or a prebuilt `INFINISPAN_RS_INTEROP_CP`) the live
+/// interop tests skip.
 fn interop_available() -> bool {
     if std::env::var("INFINISPAN_RS_INTEROP_CP").is_ok() {
         return true;
+    }
+    if std::env::var("INFINISPAN_RS_IN_CONTAINER").is_err() {
+        eprintln!("skipped: run upstream-tools/run-interop-tests.sh for the live interop tests");
+        return false;
     }
     let src = std::env::var("MOCKSERVER_SRC")
         .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../upstream/mockserver/mockserver").into());
@@ -82,7 +86,7 @@ fn jvm() -> &'static (String, String) {
         // into cargo's target, not a crate-local `target/` (see the script)
         let dir = concat!(env!("CARGO_TARGET_TMPDIR"), "/interop");
         let out = Command::new(script).env("INFINISPAN_RS_INTEROP_DIR", dir).output().expect("run build-interop-node.sh");
-        assert!(out.status.success(), "build-interop-node.sh failed (needs JDK 17 and Maven):\n{}", String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "build-interop-node.sh failed (needs a JDK and Maven):\n{}", String::from_utf8_lossy(&out.stderr));
         let stdout = String::from_utf8(out.stdout).unwrap();
         let mut lines = stdout.lines();
         let home = lines.next().expect("JAVA_HOME line");
