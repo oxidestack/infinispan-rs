@@ -28,6 +28,7 @@ use super::equality::java_equals;
 use super::locking::{DEFAULT_LOCK_ACQUISITION_TIMEOUT, KeyLocks};
 use crate::ch::address::Address;
 use crate::ch::hash_function_partitioner::HashFunctionPartitioner;
+use crate::ch::java_util::{boolean_hash_code, long_hash_code};
 use crate::ch::murmur_hash3::HashKey;
 use crate::commands::metadata::{Metadata, NumericVersionGenerator};
 use crate::commands::object::{CacheObject, InternalCacheValue};
@@ -282,8 +283,8 @@ pub fn hash_key(key: &CacheObject) -> Result<HashKey, CacheError> {
         CacheObject::Primitive(PrimitiveValue::ShortObj(i)) => Ok(HashKey::JavaHashCode(*i as i32)),
         CacheObject::Primitive(PrimitiveValue::ByteObj(i)) => Ok(HashKey::JavaHashCode(*i as i32)),
         CacheObject::Primitive(PrimitiveValue::CharObj(i)) => Ok(HashKey::JavaHashCode(*i as i32)),
-        CacheObject::Primitive(PrimitiveValue::LongObj(l)) => Ok(HashKey::JavaHashCode((*l ^ ((*l as u64) >> 32) as i64) as i32)),
-        CacheObject::Primitive(PrimitiveValue::BooleanObj(b)) => Ok(HashKey::JavaHashCode(if *b { 1231 } else { 1237 })),
+        CacheObject::Primitive(PrimitiveValue::LongObj(l)) => Ok(HashKey::JavaHashCode(long_hash_code(*l))),
+        CacheObject::Primitive(PrimitiveValue::BooleanObj(b)) => Ok(HashKey::JavaHashCode(boolean_hash_code(*b))),
         other => Err(CacheError::Unsupported(format!("cannot compute a segment for key {other:?}"))),
     }
 }
@@ -406,8 +407,8 @@ impl CacheEngine {
     }
 
     fn distribution(&self, topology: &CacheTopology, segment: i32) -> Result<Distribution, CacheError> {
-        let write = topology.write_consistent_hash().ok_or(CacheError::NotRunning)?.as_replicated();
-        let read = topology.read_consistent_hash().ok_or(CacheError::NotRunning)?.as_replicated();
+        let write = topology.write_consistent_hash().ok_or(CacheError::NotRunning)?;
+        let read = topology.read_consistent_hash().ok_or(CacheError::NotRunning)?;
         let seg = segment as usize;
         // the segment of a remote command comes off the wire
         if seg >= write.num_segments() || seg >= read.num_segments() {

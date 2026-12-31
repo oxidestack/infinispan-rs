@@ -44,6 +44,11 @@
 - Кластер из узлов `0.1` не обновляется до `0.2` по одному узлу: Infinispan 15 и JGroups 5.3 меняют форму данных на
   проводе. Запланируйте перезапуск всего кластера и не рассчитывайте, что Java-узлы 14.0.35 или 15.0.19 присоединятся к
   узлу этой ветки, пока порт не закончен.
+- У `ConsistentHash` появился вариант `Distributed`, а `ConsistentHash::as_replicated` возвращает `Option`:
+  разбирайте хеш через `match` или вызывайте методы `ConsistentHash`, общие для обоих видов. В
+  `ConsistentHashFactoryKind` добавлены `TopologyAwareSync` и `Default`, а
+  `DefaultConsistentHash::locate_owners_for_segment` возвращает представление `Owners` вместо среза. Компилятор укажет
+  каждое такое место.
 
 ### Deprecated
 

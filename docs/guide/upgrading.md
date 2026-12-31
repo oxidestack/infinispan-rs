@@ -42,6 +42,10 @@ Infinispan 14.0.35 stays on `0.1.x`.
 - A cluster of `0.1` nodes is not upgraded to `0.2` one node at a time: Infinispan 15 and JGroups 5.3 change the wire
   forms. Plan to restart the whole cluster, and do not count on Java 14.0.35 or 15.0.19 nodes joining a node of this
   branch while the port is in progress.
+- `ConsistentHash` has a `Distributed` variant, and `ConsistentHash::as_replicated` returns an `Option`: match on the
+  hash, or call the methods `ConsistentHash` has for both kinds. `ConsistentHashFactoryKind` has `TopologyAwareSync`
+  and `Default`, and `DefaultConsistentHash::locate_owners_for_segment` returns an `Owners` view instead of a slice.
+  The compiler points at each place.
 
 ### Deprecated
 

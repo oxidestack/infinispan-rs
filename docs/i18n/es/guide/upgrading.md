@@ -45,6 +45,10 @@ Infinispan 14.0.35 se queda en `0.1.x`.
 - Un clúster de nodos `0.1` no se actualiza a `0.2` nodo a nodo: Infinispan 15 y JGroups 5.3 cambian los formatos en la
   red. Planifique reiniciar el clúster entero y, mientras el port esté en curso, no cuente con que nodos Java 14.0.35 o
   15.0.19 se unan a un nodo de esta rama.
+- `ConsistentHash` tiene la variante `Distributed`, y `ConsistentHash::as_replicated` devuelve un `Option`: haga
+  `match` sobre el hash o llame a los métodos que `ConsistentHash` ofrece para ambas clases. `ConsistentHashFactoryKind`
+  tiene `TopologyAwareSync` y `Default`, y `DefaultConsistentHash::locate_owners_for_segment` devuelve una vista
+  `Owners` en lugar de un slice. El compilador señala cada lugar.
 
 ### Deprecated
 

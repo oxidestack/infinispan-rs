@@ -291,7 +291,7 @@ async fn answer(node: &ClusterNode, cache: &Cache, p: &[&str]) -> Result<String,
             // a type id no member has registered, under a key a Java member is the primary of, so it arrives there
             let alien = infinispan::protostream::wrapped::Value::Message { ty: TypeRef::Id(100009), body: Vec::new().into() };
             let t = node.node.ltm.cache_topology(cache.name()).ok_or("no topology")?;
-            let ch = t.current_ch.as_ref().ok_or("no consistent hash")?.as_replicated();
+            let ch = t.current_ch.as_ref().ok_or("no consistent hash")?;
             let me = node.transport.address();
             let mut remote = None;
             for i in 0..1000 {
@@ -342,7 +342,7 @@ async fn answer(node: &ClusterNode, cache: &Cache, p: &[&str]) -> Result<String,
         ["view"] => format!("VIEW {}", node.transport.members().len()),
         ["topology"] => {
             let t = node.node.ltm.cache_topology(cache.name()).ok_or("no topology")?;
-            let ch = t.current_ch.as_ref().ok_or("no consistent hash")?.as_replicated();
+            let ch = t.current_ch.as_ref().ok_or("no consistent hash")?.as_replicated().ok_or("not a replicated cache")?;
             let table = ch.routing_table_as_string(|_| String::new());
             format!("TOPOLOGY {} {:?} {} {}", t.topology_id, t.phase, t.members().len(), java_string_hash(&table))
         }
