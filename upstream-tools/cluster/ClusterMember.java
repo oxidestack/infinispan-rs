@@ -115,6 +115,15 @@ public class ClusterMember {
                             }
                         }
                     }
+                    case "unknownop" -> {
+                        var lengths = stream(cache, "-", "name").mapToInt(new AppTypes.Length());
+                        try {
+                            say("OK answered " + (p[1].equals("count") ? lengths.count() : java.util.stream.StreamSupport
+                                    .intStream(java.util.Spliterators.spliteratorUnknownSize(lengths.iterator(), 0), false).count()));
+                        } catch (RuntimeException e) {
+                            say("OK refused");
+                        }
+                    }
                     case "collect" -> {
                         var groups = stream(cache, p[1], "name").flatMap(new AppTypes.Letters())
                                 .collect(org.infinispan.stream.CacheCollectors.collector(new AppTypes.GroupAndCount()));

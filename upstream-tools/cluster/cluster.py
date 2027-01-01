@@ -34,6 +34,7 @@ Every member answers one line per command (ClusterMember.java and examples/clust
   view -> VIEW <members of the cluster view>
   stream count|iterate <prefix|-> <key|name|-> -> OK <results> [<sum of their Java hash codes>]
       over entrySet().stream(), filtered on the values' prefix and mapped to the key or the value's name
+  unknownop <count|iterate> -> OK refused    a stream with a mapToInt, which the Rust member refuses (Java only)
   collect <filter> -> OK <letter=count,...> of the values of the entries the filter keeps
   foreach remove <prefix> -> OK             a forEach that removes the keys of the values with this prefix
   foreach lifespan <prefix> <ms> -> OK      a forEach that gives those entries a lifespan
@@ -398,6 +399,11 @@ class Cluster:
                 member.expect(f"stream count {filtered} {mapped}", f"OK {count}")
                 member.expect(f"stream iterate {filtered} {mapped}", f"OK {count} {total}")
         self.collect()
+        # with one owner a Java member has to ask the Rust member for what it holds
+        for name, member in self.members.items():
+            if name != "rs" and "rs" in self.members and self.owners == 1:
+                for terminal in ("count", "iterate"):
+                    member.expect(f"unknownop {terminal}", "OK refused")
         self.for_each()
 
     def collect(self):

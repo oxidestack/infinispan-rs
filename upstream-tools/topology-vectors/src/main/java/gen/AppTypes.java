@@ -295,9 +295,22 @@ public final class AppTypes {
       }
    }
 
+   /** A {@code mapToInt}, an operation the port does not run. */
+   @ProtoTypeId(100025)
+   public static final class Length implements java.util.function.ToIntFunction<Object> {
+      @ProtoFactory
+      Length() {
+      }
+
+      @Override
+      public int applyAsInt(Object o) {
+         return ((String) o).length();
+      }
+   }
+
    @ProtoSchema(includeClasses = {Item.class, Key.class, Append.class, HasPrefix.class, ReloadCertificate.class,
          Record.class, Seen.class, Fail.class, Alien.class, EntryNamed.class, EntryPart.class, Keep.class,
-         RemoveKey.class, Relifespan.class, Letters.class, GroupAndCount.class},
+         RemoveKey.class, Relifespan.class, Letters.class, GroupAndCount.class, Length.class},
          schemaFileName = "app.proto", schemaFilePath = "proto", schemaPackageName = "app", service = false)
    public interface AppSchema extends GeneratedSchema {
    }
