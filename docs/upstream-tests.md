@@ -565,7 +565,7 @@ needs the sources: `git submodule update --init`.
 | `core/marshall/MarshallExternalizersTest` | in | adapted | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `core/marshall/MarshalledValueSingleNodeTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |
 | `core/marshall/MarshalledValuesFineGrainedTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |
-| `core/marshall/MarshallerPickAfterCacheRestart` | in | not yet | user marshaller and schema registration |
+| `core/marshall/MarshallerPickAfterCacheRestart` | in | adapted | user marshaller and schema registration |
 | `core/marshall/ProtostreamUserMarshallerTest` | in | adapted | user marshaller and schema registration |
 | `core/marshall/ServiceLoadSerializationContextInitializerTest` | in | adapted | user marshaller and schema registration |
 | `core/marshall/StoreAsBinaryConfigTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |
