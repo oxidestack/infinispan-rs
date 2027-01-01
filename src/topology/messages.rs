@@ -17,6 +17,8 @@ use crate::marshall::primitives::PrimitiveValue;
 pub const ID_SUCCESSFUL_RESPONSE: u8 = 4;
 /// The externalizer id of `UnsuccessfulResponse`.
 pub const ID_UNSUCCESSFUL_RESPONSE: u8 = 6;
+/// The externalizer id of `UnsureResponse`.
+pub const ID_UNSURE_RESPONSE: u8 = 29;
 /// The externalizer id of `CacheJoinInfo`.
 pub const ID_CACHE_JOIN_INFO: u8 = 49;
 /// The externalizer id of `ReplicatedConsistentHashFactory`.
@@ -204,6 +206,8 @@ pub enum Response {
     Unsuccessful(Option<Box<ResponseValue>>),
     /// `CacheNotFoundResponse.INSTANCE`.
     CacheNotFound,
+    /// `UnsureResponse.INSTANCE`: the node does not read the key's segment in its topology, ask another or again.
+    Unsure,
     /// `ExceptionResponse`: the exception a command failed with.
     Exception(Box<Throwable>),
 }
@@ -348,6 +352,7 @@ impl ObjectOutput {
     pub fn write_response(&mut self, r: &Response) {
         match r {
             Response::CacheNotFound => self.write_internal_header(ID_CACHE_NOT_FOUND_RESPONSE),
+            Response::Unsure => self.write_internal_header(ID_UNSURE_RESPONSE),
             Response::Exception(t) => {
                 self.write_internal_header(ID_EXCEPTION_RESPONSE);
                 self.write_throwable(t);
@@ -511,6 +516,7 @@ impl ObjectInput<'_> {
         }
         match self.r.read_unsigned_byte()? {
             ID_CACHE_NOT_FOUND_RESPONSE => Ok(Response::CacheNotFound),
+            ID_UNSURE_RESPONSE => Ok(Response::Unsure),
             ID_EXCEPTION_RESPONSE => Ok(Response::Exception(Box::new(self.read_throwable()?))),
             ID_SUCCESSFUL_RESPONSE => Ok(Response::Successful(self.read_response_value()?.map(Box::new))),
             ID_UNSUCCESSFUL_RESPONSE => Ok(Response::Unsuccessful(self.read_response_value()?.map(Box::new))),

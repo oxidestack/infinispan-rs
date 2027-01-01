@@ -58,6 +58,7 @@ fn jgroups_address_marshalling() {
 #[test]
 fn immutable_response_marshalling() {
     response_round_trip(&Response::Unsuccessful(None));
+    response_round_trip(&Response::Unsure);
 }
 
 #[test]
