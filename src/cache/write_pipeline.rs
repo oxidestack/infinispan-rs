@@ -409,7 +409,8 @@ impl CacheEngine {
 
     // ------------------------------------------------------------------ originator
 
-    /// Run a write command issued on this node and return its outcome.
+    /// Run a write command issued on this node and return its outcome. With `FAIL_SILENTLY` a write that
+    /// fails returns nothing instead of the error (`InvocationContextInterceptor.rethrowException`).
     pub async fn execute(self: &Arc<Self>, mut cmd: WriteCommand) -> Result<Outcome, CacheError> {
         self.stamp_version(&mut cmd);
         let deadline = tokio::time::Instant::now() + self.cfg.remote_timeout;
@@ -444,13 +445,22 @@ impl CacheEngine {
                     cmd.set_flags(cmd.flags() | flags::COMMAND_RETRY);
                     tokio::time::sleep(Duration::from_millis(1)).await;
                     if !self.wait_for_topology_after(topology.topology_id, deadline).await {
-                        return Err(CacheError::Timeout(format!("ISPN000476: Timed out waiting for topology {}", topology.topology_id + 1)));
+                        return Self::failed(&cmd, CacheError::Timeout(format!("ISPN000476: Timed out waiting for topology {}", topology.topology_id + 1)));
                     }
                 }
-                Err(Attempt::Fail(e)) => return Err(e),
+                Err(Attempt::Fail(e)) => return Self::failed(&cmd, e),
                 Ok(o) => return Ok(o),
             }
         }
+    }
+
+    /// What the originator makes of a write that failed.
+    fn failed(cmd: &WriteCommand, error: CacheError) -> Result<Outcome, CacheError> {
+        if !cmd.has_any_flag(flags::FAIL_SILENTLY) {
+            return Err(error);
+        }
+        log::trace!("Write failed, failing silently: {error}");
+        Ok(Outcome { value: CacheObject::Null, successful: false })
     }
 
     async fn wait_for_topology_after(&self, id: i32, deadline: tokio::time::Instant) -> bool {
