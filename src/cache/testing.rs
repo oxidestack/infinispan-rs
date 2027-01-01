@@ -64,10 +64,11 @@ fn deliver(
     to: Address,
     request: Vec<u8>,
     timeout: Duration,
+    sent: bool,
 ) -> BoxFuture<'static, Result<Option<Response>, RemoteError>> {
     Box::pin(async move {
         // the whole round trip (interceptors included) is bounded by the request timeout
-        tokio::time::timeout(timeout, deliver_inner(net, cache, from, to, request, timeout)).await.unwrap_or(Err(RemoteError::Timeout))
+        tokio::time::timeout(timeout, deliver_inner(net, cache, from, to, request, timeout, sent)).await.unwrap_or(Err(RemoteError::Timeout))
     })
 }
 
@@ -78,9 +79,11 @@ fn deliver_inner(
     to: Address,
     request: Vec<u8>,
     timeout: Duration,
+    sent: bool,
 ) -> BoxFuture<'static, Result<Option<Response>, RemoteError>> {
     Box::pin(async move {
-        if !net.cluster.reachable(&from, &to) {
+        // a one-way message that left its sender (`sent`) arrives if the target still lives
+        if !net.cluster.reachable(if sent { &to } else { &from }, &to) {
             return Err(RemoteError::Suspect(format!("{to:?} is not reachable")));
         }
         let command = CacheRpcCommand::from_bytes(&request).map_err(|e| RemoteError::Other(e.to_string()))?;
@@ -142,13 +145,18 @@ impl CacheTransport for MemTransport {
     }
 
     fn invoke(&self, target: &Address, request: Vec<u8>, timeout: Duration) -> BoxFuture<'static, Result<Option<Response>, RemoteError>> {
-        deliver(self.net.clone(), self.cache.clone(), self.me.clone(), target.clone(), request, timeout)
+        deliver(self.net.clone(), self.cache.clone(), self.me.clone(), target.clone(), request, timeout, false)
     }
 
     fn send(&self, target: &Address, request: Vec<u8>) {
-        let sent = deliver(self.net.clone(), self.cache.clone(), self.me.clone(), target.clone(), request, Duration::from_secs(30));
+        // whether it leaves is decided now: a member that dies later cannot take it back, and what it sends after
+        // this (a response) never arrives without it, as with JGroups' order per sender
+        if !self.net.cluster.reachable(&self.me, target) {
+            return;
+        }
+        let delivery = deliver(self.net.clone(), self.cache.clone(), self.me.clone(), target.clone(), request, Duration::from_secs(30), true);
         tokio::spawn(async move {
-            let _ = sent.await;
+            let _ = delivery.await;
         });
     }
 
@@ -160,7 +168,7 @@ impl CacheTransport for MemTransport {
             let handles: Vec<_> = targets
                 .into_iter()
                 .map(|t| {
-                    let fut = deliver(net.clone(), cache.clone(), me.clone(), t.clone(), request.clone(), timeout);
+                    let fut = deliver(net.clone(), cache.clone(), me.clone(), t.clone(), request.clone(), timeout, false);
                     (t, tokio::spawn(fut))
                 })
                 .collect();
