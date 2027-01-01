@@ -43,6 +43,8 @@ Infinispan 15.0.19.Final 与 ProtoStream 5.0.14.Final 的移植。它在 `v15` �
 - `CacheConfig` 新增了字段 `mode`、`num_owners`、`capacity_factor` 和 `groups`，`CacheTransport` 新增了必须实现的方法
   `send`（不需要应答的命令）。请用 `CacheConfig::new` 创建 `CacheConfig` 再修改所需的值，并在自己的传输实现中加上 `send`；
   编译器会指出每一处。`CacheRpcPayload` 新增了变体 `BackupWrite` 和 `Ack`。
+- `WriteCommand` 新增了变体 `PutMap`（即 `putAll`：它没有单一的 `key` 和 `segment`），`BackupOperation` 新增了变体
+  `PutMap`，`ResponseValue` 新增了变体 `Map`。对它们做 `match` 时需要补上新分支。
 
 ### Deprecated
 

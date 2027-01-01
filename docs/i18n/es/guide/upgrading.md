@@ -53,6 +53,9 @@ Infinispan 14.0.35 se queda en `0.1.x`.
   obligatorio `send` (una orden sin respuesta). Construya un `CacheConfig` con `CacheConfig::new` y cambie lo que
   necesite, y añada `send` a su propio transporte; el compilador señala cada lugar. `CacheRpcPayload` tiene las
   variantes `BackupWrite` y `Ack`.
+- `WriteCommand` tiene la variante `PutMap` (un `putAll`: no tiene una sola `key` ni un solo `segment`),
+  `BackupOperation` una variante `PutMap` y `ResponseValue` una variante `Map`. Un `match` sobre ellos necesita la rama
+  nueva.
 
 ### Deprecated
 

@@ -123,7 +123,7 @@ needs the sources: `git submodule update --init`.
 | `core/commands/GetAllCommandTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/commands/PutMapCommandNonTxTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/commands/PutMapCommandStressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
-| `core/commands/PutMapCommandTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/commands/PutMapCommandTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/commands/StressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
 | `core/commands/module/TestGlobalConfiguration` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/commands/module/TestGlobalConfigurationBuilder` | out | - | shared base or helper of other classes, no test method of its own |
@@ -267,7 +267,7 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/MulticastInvalidationFuncTest` | out | - | L1 cache |
 | `core/distribution/MultipleNodesLeavingTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/PessimisticDistSyncTxStoreSharedTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
-| `core/distribution/PutMapReturnValueTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/PutMapReturnValueTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/RemoteGetFailureTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/RemoteGetPerfTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
 | `core/distribution/RemoteGetTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |

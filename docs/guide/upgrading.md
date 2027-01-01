@@ -50,6 +50,8 @@ Infinispan 14.0.35 stays on `0.1.x`.
   `send` method (a command that gets no answer). Build a `CacheConfig` with `CacheConfig::new` and change what you
   need, and add `send` to your own transport; the compiler points at each place. `CacheRpcPayload` has the variants
   `BackupWrite` and `Ack`.
+- `WriteCommand` has a `PutMap` variant (a `putAll`: it has no single `key` or `segment`), `BackupOperation` a `PutMap`
+  one and `ResponseValue` a `Map` one. A `match` on these needs the new arm.
 
 ### Deprecated
 

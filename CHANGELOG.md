@@ -26,6 +26,7 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
   `TopologyAwareSync` and `Default`, and `DefaultConsistentHash::locate_owners_for_segment` returns an `Owners` view.
 - `CacheConfig` has the fields `mode`, `num_owners`, `capacity_factor` and `groups`, `CacheTransport` a required
   `send` method, and `CacheRpcPayload` the variants `BackupWrite` and `Ack`.
+- `WriteCommand` has a `PutMap` variant, `BackupOperation` a `PutMap` one and `ResponseValue` a `Map` one.
 - The write commands, `InternalCacheEntry` and `InternalCacheValue` have an `internal_metadata` field.
 
 ### Features

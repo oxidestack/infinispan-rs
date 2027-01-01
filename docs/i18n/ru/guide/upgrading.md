@@ -53,6 +53,8 @@
   обязательный метод `send` (команда без ответа). Создавайте `CacheConfig` через `CacheConfig::new` и меняйте нужное, а
   в свой транспорт добавьте `send`; компилятор укажет каждое такое место. У `CacheRpcPayload` появились варианты
   `BackupWrite` и `Ack`.
+- У `WriteCommand` появился вариант `PutMap` (это `putAll`: у него нет одного `key` и одного `segment`), у
+  `BackupOperation` — вариант `PutMap`, а у `ResponseValue` — вариант `Map`. В `match` по ним нужна новая ветка.
 
 ### Deprecated
 
