@@ -18,7 +18,7 @@ use infinispan::commands::write::flags;
 use infinispan::commands::stream::StreamItem;
 use infinispan::manager::{CacheManager, ClusterExecutionPolicy, ClusterExecutor};
 use infinispan::marshall::primitives::PrimitiveValue;
-use infinispan::marshall::schema::{BiFunction, CacheConsumer, EntryFunction, EntryPredicate, JavaHashCode, ManagerFunction, Runnable, Schema};
+use infinispan::marshall::schema::{BiFunction, CacheConsumer, EntryFunction, EntryPredicate, FlatMapper, JavaHashCode, ManagerFunction, Runnable, Schema};
 use infinispan::topology::messages::{ExceptionKind, Throwable};
 use infinispan::protostream::{self, Message, TagReader, TagWriter, TypeRef};
 use infinispan::remoting::transport::TransportTopology;
@@ -106,6 +106,9 @@ struct RemoveKey;
 /// `AppTypes.Relifespan`, which gives the entry a `forEach` gives it this many milliseconds to live.
 struct Relifespan(i64);
 
+struct Letters;
+struct GroupAndCount;
+
 macro_rules! empty_message {
     ($name:ident, $id:literal) => {
         impl Message for $name {
@@ -131,6 +134,15 @@ macro_rules! empty_message {
 
 empty_message!(Keep, 100020);
 empty_message!(RemoveKey, 100021);
+// `AppTypes.Letters`, a `flatMap`, and `AppTypes.GroupAndCount`, a collector's supplier.
+empty_message!(Letters, 100023);
+empty_message!(GroupAndCount, 100024);
+
+impl FlatMapper for Letters {
+    fn apply(&self, value: &CacheObject) -> infinispan::marshall::Result<Vec<CacheObject>> {
+        Ok(value.as_str().unwrap_or_default().chars().map(|c| CacheObject::string(&c.to_string())).collect())
+    }
+}
 
 impl Message for Relifespan {
     const TYPE: TypeRef<'static> = TypeRef::Id(100022);
@@ -553,6 +565,13 @@ async fn answer(node: &ClusterNode, cache: &Cache, held: &mut Held, p: &[&str]) 
             seen.read(&mut stream(cache, filter, map)?.iterator(), usize::MAX).await?;
             format!("OK {} {}", seen.count, seen.hash)
         }
+        ["collect", filter] => {
+            let s = stream(cache, filter, "name")?.flat_map(UserValue::of(&Letters)?);
+            let groups = s.group_and_count(UserValue::of(&GroupAndCount)?).await?;
+            let mut groups: Vec<_> = groups.iter().map(|(letter, n)| format!("{}={n}", letter.as_str().unwrap_or("?"))).collect();
+            groups.sort();
+            format!("OK {}", groups.join(","))
+        }
         ["foreach", "remove", prefix] => {
             stream(cache, prefix, "key")?.for_each(UserValue::of(&RemoveKey)?).await?;
             "OK".into()
@@ -616,6 +635,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     schema.bi_function::<Keep>()?;
     schema.cache_consumer::<RemoveKey>()?;
     schema.cache_consumer::<Relifespan>()?;
+    schema.flat_mapper::<Letters>()?;
+    schema.group_and_count::<GroupAndCount>()?;
     let schema = Arc::new(schema);
     let stack = std::fs::read_to_string(stack)?;
     let node = ClusterNode::start_with_topology(&stack, cluster, Duration::from_secs(60), schema.clone(), &topology).await?;

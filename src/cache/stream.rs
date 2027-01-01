@@ -1,6 +1,6 @@
 //! Streams over a cache's entries, `cache.entrySet().stream()` of 15.0.19.Final: `filter` and `map` with the
-//! application's functions, `count()`, an iterator and `forEach` with the cache, every entry once while members join and
-//! leave.
+//! application's functions, `count()`, a grouping and counting `collect`, an iterator and `forEach` with the cache, every
+//! entry once while members join and leave. A `flatMap` after a `map` is counted and collected, not iterated.
 //!
 //! The node that starts a stream asks, for every segment, an owner that reads it: itself, or the primary
 //! (`ClusterPublisherManagerImpl.determineOwnerToReadFrom`). A node that does not read a segment it is asked for, or
@@ -19,9 +19,10 @@ use super::container::{StoredEntry, key_bytes};
 use super::write_pipeline::{CacheEngine, CacheError};
 use crate::commands::object::{CacheObject, UserValue};
 use crate::commands::rpc::{CacheRpcCommand, CacheRpcPayload};
-use crate::commands::stream::{CountResult, EXACTLY_ONCE, InitialPublisher, PublisherResponse, Reduction, StreamCommand, StreamItem, StreamOp};
+use crate::commands::stream::{EXACTLY_ONCE, InitialPublisher, PublisherResponse, Reduced, Reducer, Reduction, SegmentResult, StreamCommand, StreamItem, StreamOp};
 use crate::commands::write::flags;
-use crate::marshall::schema::{CacheConsumer, EntryFunction, EntryPredicate, Function, Predicate, Schema};
+use crate::marshall::primitives::PrimitiveValue;
+use crate::marshall::schema::{CacheConsumer, EntryFunction, EntryPredicate, FlatMapper, Function, Predicate, Schema};
 use super::encoder_cache::Cache;
 use crate::statetransfer::int_set::{IntSet, IntSetClass};
 use crate::ch::address::Address;
@@ -43,6 +44,7 @@ enum Stage {
     EntryMap(Box<dyn EntryFunction>),
     Filter(Box<dyn Predicate>),
     Map(Box<dyn Function>),
+    FlatMap(Box<dyn FlatMapper>),
 }
 
 /// The operations of a stream, their functions read once.
@@ -69,6 +71,8 @@ impl Pipeline {
                 (StreamOp::Filter(f), true) => schema.read_predicate(f).map(Stage::Filter),
                 (StreamOp::Map(f), false) => schema.read_entry_function(f).map(Stage::EntryMap),
                 (StreamOp::Map(f), true) => schema.read_function(f).map(Stage::Map),
+                (StreamOp::FlatMap(f), true) => schema.read_flat_mapper(f).map(Stage::FlatMap),
+                (StreamOp::FlatMap(_), false) => return Err(CacheError::Unsupported("a flatMap of a stream's entries before a map".into())),
             };
             mapped |= matches!(op, StreamOp::Map(_));
             pipeline.stages.push(stage.map_err(unsupported)?);
@@ -76,31 +80,97 @@ impl Pipeline {
         Ok(pipeline)
     }
 
-    /// What the stream makes of `entry`: `None` when a filter drops it.
+    /// What the stream makes of `entry`, for a stream with no `flatMap`: `None` when a filter drops it.
     fn apply(&self, entry: &StoredEntry) -> Result<Option<StreamItem>, CacheError> {
-        let mut mapped: Option<CacheObject> = None;
-        for stage in &self.stages {
+        let mut result = None;
+        self.run(0, entry, None, &mut |item| result = Some(item))?;
+        Ok(result)
+    }
+
+    fn flattens(&self) -> bool {
+        self.stages.iter().any(|s| matches!(s, Stage::FlatMap(_)))
+    }
+
+    /// Hands `out` every result the stages from `from` make of `entry`, or of what they were mapped to so far.
+    fn run(&self, from: usize, entry: &StoredEntry, mut mapped: Option<CacheObject>, out: &mut dyn FnMut(StreamItem)) -> Result<(), CacheError> {
+        for (at, stage) in self.stages.iter().enumerate().skip(from) {
             // `new` put the entry stages before the first map and the others after it
             match (stage, &mapped) {
                 (Stage::EntryFilter(p), None) => {
                     if !p.test_entry(&entry.key, &entry.value).map_err(unsupported)? {
-                        return Ok(None);
+                        return Ok(());
                     }
                 }
                 (Stage::EntryMap(f), None) => mapped = Some(f.apply_entry(&entry.key, &entry.value).map_err(unsupported)?),
                 (Stage::Filter(p), Some(v)) => {
                     if !p.test(v).map_err(unsupported)? {
-                        return Ok(None);
+                        return Ok(());
                     }
                 }
                 (Stage::Map(f), Some(v)) => mapped = Some(f.apply(v).map_err(unsupported)?),
+                (Stage::FlatMap(f), Some(v)) => {
+                    for value in f.apply(v).map_err(unsupported)? {
+                        self.run(at + 1, entry, Some(value), out)?;
+                    }
+                    return Ok(());
+                }
                 _ => return Err(CacheError::Unsupported("a stream's operations out of order".into())),
             }
         }
-        Ok(Some(match mapped {
+        out(match mapped {
             Some(v) => StreamItem::Object(v),
             None => StreamItem::Entry(entry.to_internal()),
-        }))
+        });
+        Ok(())
+    }
+}
+
+/// The results of a reduction as they come in.
+enum Fold {
+    Count(i64),
+    /// each result by its bytes, with how often it occurs
+    Groups(HashMap<Vec<u8>, (CacheObject, i64)>),
+}
+
+impl Fold {
+    fn new(reducer: &Reducer) -> Self {
+        match reducer {
+            Reducer::Count => Fold::Count(0),
+            Reducer::GroupAndCount(_) => Fold::Groups(HashMap::new()),
+        }
+    }
+
+    fn add(&mut self, value: CacheObject, times: i64) {
+        match self {
+            Fold::Count(count) => *count += times,
+            Fold::Groups(groups) => groups.entry(key_bytes(&value)).or_insert((value, 0)).1 += times,
+        }
+    }
+
+    /// Takes in what another node made of its segments.
+    fn merge(&mut self, reduced: Reduced) -> Result<(), CacheError> {
+        match (self, reduced) {
+            (Fold::Count(count), Reduced::Count(more)) => *count += more,
+            (fold @ Fold::Groups(_), Reduced::Groups(groups)) => {
+                for (value, times) in groups {
+                    let CacheObject::Primitive(PrimitiveValue::LongArray(times)) = times else {
+                        return Err(unexpected(&times));
+                    };
+                    fold.add(value, times.first().copied().unwrap_or(0));
+                }
+            }
+            (_, other) => return Err(unexpected(&other)),
+        }
+        Ok(())
+    }
+
+    fn reduced(self) -> Reduced {
+        match self {
+            Fold::Count(count) => Reduced::Count(count),
+            Fold::Groups(groups) => {
+                Reduced::Groups(groups.into_values().map(|(value, times)| (value, CacheObject::Primitive(PrimitiveValue::LongArray(vec![times])))).collect())
+            }
+        }
     }
 }
 
@@ -266,8 +336,12 @@ impl CacheEngine {
     /// `PublisherHandler.register`: opens the iteration and answers its first batch.
     fn open_iteration(&self, origin: &Address, c: InitialPublisher) -> Result<Batch, CacheError> {
         let members = self.members();
+        let pipeline = Pipeline::new(&self.cfg.schema, &c.ops)?;
+        if pipeline.flattens() {
+            return Err(CacheError::Unsupported("the iteration of a stream with a flatMap".into()));
+        }
         let mut iteration = Iteration {
-            pipeline: Pipeline::new(&self.cfg.schema, &c.ops)?,
+            pipeline,
             batch: c.batch_size.clamp(1, MAX_BATCH) as usize,
             track_keys: c.track_keys,
             source: Source::new(self, &self.own_segments(&c.segments), &c.excluded_keys, c.flags)?,
@@ -318,17 +392,35 @@ impl CacheEngine {
         Ok(answer)
     }
 
-    /// `LocalPublisherManager.entryReduction` of a count.
-    fn count_here(&self, c: &Reduction) -> Result<CountResult, CacheError> {
+    /// `LocalPublisherManager.entryReduction`.
+    fn reduce_here(&self, c: &Reduction) -> Result<SegmentResult, CacheError> {
         let pipeline = Pipeline::new(&self.cfg.schema, &c.ops)?;
+        if let Reducer::GroupAndCount(supplier) = &c.reducer {
+            self.cfg.schema.check_group_and_count(supplier).map_err(unsupported)?;
+        }
         let mut source = Source::new(self, &self.own_segments(&c.segments), &c.excluded_keys, c.flags)?;
-        let mut count = 0;
+        let mut fold = Fold::new(&c.reducer);
+        // a count that no operation changes needs no look at the entries
+        let every_entry = pipeline.stages.is_empty() && matches!(c.reducer, Reducer::Count);
         while let Some((_, entries)) = source.next(self)? {
+            if every_entry {
+                fold.add(CacheObject::Null, entries.len() as i64);
+                continue;
+            }
             for entry in &entries {
-                count += i64::from(pipeline.stages.is_empty() || pipeline.apply(entry)?.is_some());
+                pipeline.run(0, entry, None, &mut |item| {
+                    fold.add(
+                        match item {
+                            StreamItem::Object(value) => value,
+                            // only a count sees entries: `group_and_count` takes what they were mapped to
+                            StreamItem::Entry(_) => CacheObject::Null,
+                        },
+                        1,
+                    );
+                })?;
             }
         }
-        Ok(CountResult { suspected: Some(source.lost), count })
+        Ok(SegmentResult { suspected: Some(source.lost), value: fold.reduced() })
     }
 
     /// The answer to a stream's command from `origin`.
@@ -342,7 +434,7 @@ impl CacheEngine {
                 let batch = self.next_batch(origin, &request_id)?;
                 ResponseValue::Publisher(self.consumed(batch).await?)
             }
-            StreamCommand::Reduction(c) => ResponseValue::Count(self.count_here(&c)?),
+            StreamCommand::Reduction(c) => ResponseValue::Reduced(self.reduce_here(&c)?),
             StreamCommand::Cancel { request_id } => {
                 self.close_iteration(origin, &request_id);
                 return Ok(Some(Response::Successful(None)));
@@ -426,6 +518,12 @@ impl CacheStream {
         self
     }
 
+    /// `flatMap(function)`, after a `map`: for `count` and `group_and_count`.
+    pub fn flat_map(mut self, function: UserValue) -> Self {
+        self.ops.push(StreamOp::FlatMap(function));
+        self
+    }
+
     /// `map(function)`.
     pub fn map(mut self, function: UserValue) -> Self {
         self.ops.push(StreamOp::Map(function));
@@ -442,8 +540,9 @@ impl CacheStream {
         self.flags & flags::CACHE_MODE_LOCAL != 0
     }
 
-    fn reduction(&self, segments: IntSet, topology_id: i32) -> Reduction {
-        Reduction { segments, excluded_keys: Vec::new(), flags: self.flags, guarantee: EXACTLY_ONCE, ops: self.ops.clone(), topology_id }
+    fn reduction(&self, reducer: &Reducer, segments: IntSet, topology_id: i32) -> Reduction {
+        let (ops, reducer) = (self.ops.clone(), reducer.clone());
+        Reduction { segments, excluded_keys: Vec::new(), flags: self.flags, guarantee: EXACTLY_ONCE, ops, reducer, topology_id }
     }
 
     /// `forEach(BiConsumer<Cache, R>)`: runs `action`, a registered [`CacheConsumer`], on every result, each on the
@@ -458,13 +557,34 @@ impl CacheStream {
 
     /// `count()`.
     pub async fn count(&self) -> Result<u64, CacheError> {
+        match self.reduce(Reducer::Count).await? {
+            Fold::Count(count) => Ok(count as u64),
+            Fold::Groups(_) => Err(CacheError::Remote("a count answered with groups".into())),
+        }
+    }
+
+    /// `collect(CacheCollectors.collector(supplier))` with a registered supplier of
+    /// `groupingBy(identity(), counting())`: how often each result of the mapped stream occurs. Results are the same
+    /// when their bytes are.
+    pub async fn group_and_count(&self, supplier: UserValue) -> Result<Vec<(CacheObject, u64)>, CacheError> {
+        if !self.ops.iter().any(|op| matches!(op, StreamOp::Map(_))) {
+            return Err(CacheError::Unsupported("a collect of a stream's entries before a map".into()));
+        }
+        match self.reduce(Reducer::GroupAndCount(supplier)).await? {
+            Fold::Groups(groups) => Ok(groups.into_values().map(|(value, times)| (value, times as u64)).collect()),
+            Fold::Count(_) => Err(CacheError::Remote("a collect answered with a count".into())),
+        }
+    }
+
+    async fn reduce(&self, reducer: Reducer) -> Result<Fold, CacheError> {
         let engine = &self.engine;
         let mut remaining = all_segments(engine);
+        let mut fold = Fold::new(&reducer);
         if self.local() {
-            return Ok(engine.count_here(&self.reduction(remaining, -1))?.count as u64);
+            fold.merge(engine.reduce_here(&self.reduction(&reducer, remaining, -1))?.value)?;
+            return Ok(fold);
         }
         let me = engine.address();
-        let mut count = 0;
         let mut deadline = tokio::time::Instant::now() + engine.cfg.remote_timeout;
         loop {
             let (topology_id, targets) = engine.targets(&remaining)?;
@@ -475,18 +595,18 @@ impl CacheStream {
                     here = Some(segments);
                     continue;
                 }
-                let (engine, command) = (engine.clone(), self.reduction(segments.clone(), topology_id));
+                let (engine, command) = (engine.clone(), self.reduction(&reducer, segments.clone(), topology_id));
                 asked.spawn(async move { (segments, engine.ask(&target, StreamCommand::Reduction(command)).await) });
             }
             let mut answers = Vec::new();
             if let Some(segments) = here {
-                let result = engine.count_here(&self.reduction(segments.clone(), topology_id))?;
+                let result = engine.reduce_here(&self.reduction(&reducer, segments.clone(), topology_id))?;
                 answers.push((segments, Some(result)));
             }
             while let Some(joined) = asked.join_next().await {
                 let (segments, answer) = joined.map_err(|e| CacheError::Remote(e.to_string()))?;
                 let result = match answer? {
-                    Some(ResponseValue::Count(result)) => Some(result),
+                    Some(ResponseValue::Reduced(result)) => Some(result),
                     Some(other) => return Err(unexpected(&other)),
                     None => None,
                 };
@@ -495,14 +615,14 @@ impl CacheStream {
             let before = remaining.len();
             for (mut segments, result) in answers {
                 let Some(result) = result else { continue };
-                count += result.count;
                 if let Some(suspected) = &result.suspected {
                     segments.remove_all(suspected);
                 }
+                fold.merge(result.value)?;
                 remaining.remove_all(&segments);
             }
             if remaining.is_empty() {
-                return Ok(count as u64);
+                return Ok(fold);
             }
             if remaining.len() < before {
                 deadline = tokio::time::Instant::now() + engine.cfg.remote_timeout;

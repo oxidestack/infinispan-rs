@@ -3,7 +3,7 @@
 //! `Response` wrappers (`remoting/responses/`).
 
 use super::cache_topology::CacheTopology;
-use crate::commands::stream::{CountResult, PublisherResponse};
+use crate::commands::stream::{SegmentResult, PublisherResponse};
 pub use super::throwable::{ExceptionKind, ID_EXCEPTIONS, TIMEOUT_EXCEPTION, Throwable};
 use super::wire::{ID_NULL, ObjectInput, ObjectOutput, Reusable, require_members};
 use crate::statetransfer::int_set::MAX_SEGMENTS;
@@ -244,8 +244,8 @@ pub const ID_EXCEPTION_RESPONSE: u8 = 5;
 pub enum ResponseValue {
     /// A batch of a stream's iteration: `PublisherResponse` or `KeyPublisherResponse`.
     Publisher(PublisherResponse),
-    /// A stream's count: `SegmentPublisherResult`.
-    Count(CountResult),
+    /// A stream's reduction: `SegmentPublisherResult`.
+    Reduced(SegmentResult),
     /// A `CacheStatusResponse`.
     CacheStatus(CacheStatusResponse),
     /// A `ManagerStatusResponse`.
@@ -394,7 +394,7 @@ impl ObjectOutput {
         match v {
             None => self.write_null(),
             Some(ResponseValue::Publisher(p)) => p.write(self),
-            Some(ResponseValue::Count(c)) => c.write(self),
+            Some(ResponseValue::Reduced(c)) => c.write(self),
             Some(ResponseValue::CacheStatus(c)) => self.write_cache_status_response(c),
             Some(ResponseValue::ManagerStatus(m)) => self.write_manager_status_response(m),
             Some(ResponseValue::Boolean(b)) => {
@@ -570,7 +570,7 @@ impl ObjectInput<'_> {
         }
         match peek.read_unsigned_byte()? {
             crate::commands::stream::ID_PUBLISHER_RESPONSE => Ok(Some(ResponseValue::Publisher(PublisherResponse::read(self)?))),
-            crate::commands::stream::ID_SEGMENT_PUBLISHER_RESULT => Ok(Some(ResponseValue::Count(CountResult::read(self)?))),
+            crate::commands::stream::ID_SEGMENT_PUBLISHER_RESULT => Ok(Some(ResponseValue::Reduced(SegmentResult::read(self)?))),
             super::wire::ID_MAPS => {
                 self.expect_internal(super::wire::ID_MAPS, "Map header")?;
                 let kind = self.r.read_unsigned_byte()?;

@@ -115,6 +115,12 @@ public class ClusterMember {
                             }
                         }
                     }
+                    case "collect" -> {
+                        var groups = stream(cache, p[1], "name").flatMap(new AppTypes.Letters())
+                                .collect(org.infinispan.stream.CacheCollectors.collector(new AppTypes.GroupAndCount()));
+                        say("OK " + groups.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).sorted()
+                                .collect(java.util.stream.Collectors.joining(",")));
+                    }
                     case "foreach" -> {
                         var s = cache.entrySet().stream().distributedBatchSize(7).filter(new AppTypes.EntryNamed(p[2]));
                         if (p[1].equals("remove")) s.map(new AppTypes.EntryPart(false)).forEach(new AppTypes.RemoveKey());

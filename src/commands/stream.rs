@@ -1,10 +1,10 @@
 //! The commands and answers of a stream over a cache's entries, as 15.0.19.Final writes them
 //! (`reactive/publisher/impl/commands/`): `InitialPublisherCommand`, `NextPublisherCommand` and
-//! `CancelPublisherCommand` for an iterator, `ReductionPublisherRequestCommand` for a `count`, with
+//! `CancelPublisherCommand` for an iterator, `ReductionPublisherRequestCommand` for a `count` or a `collect`, with
 //! `PublisherResponse`, `KeyPublisherResponse` and `SegmentPublisherResult`. Every layout is checked against
 //! `tests/vectors/stream.hex`, taken off the wire of two Java nodes.
 //!
-//! The intermediate operations ported are `filter`, `map` and the `peek` that `forEach` with a cache is.
+//! The intermediate operations ported are `filter`, `map`, `flatMap` and the `peek` that `forEach` with a cache is.
 
 use crate::commands::object::{CacheObject, UserValue};
 use crate::marshall::error::{Error, Result};
@@ -12,7 +12,7 @@ use crate::marshall::marshall_util::{marshall_size, unmarshall_size};
 use crate::marshall::primitives::PrimitiveValue;
 use crate::statetransfer::chunk::InternalCacheEntry;
 use crate::statetransfer::int_set::IntSet;
-use crate::topology::wire::{ID_INTERNAL, ID_NULL, ObjectInput, ObjectOutput};
+use crate::topology::wire::{ID_INTERNAL, ID_MAPS, ID_NULL, ObjectInput, ObjectOutput};
 
 /// `InitialPublisherCommand.COMMAND_ID`.
 pub const INITIAL_PUBLISHER_COMMAND_ID: u8 = 18;
@@ -33,11 +33,14 @@ const ID_CACHE_INTERMEDIATE_PUBLISHER: u8 = 0x8e;
 const ID_CACHE_STREAM_INTERMEDIATE_REDUCER: u8 = 0x8f;
 pub(crate) const ID_PUBLISHER_RESPONSE: u8 = 0x95;
 
+// `MapExternalizer`'s `HashMap`
+const HASH_MAP: u8 = 0;
 // `CollectionExternalizer`'s `ArrayDeque`
 const ARRAY_DEQUE: u8 = 8;
 // `IntermediateOperationExternalizer`
 const FILTER: u8 = 1;
 const MAP: u8 = 7;
+const FLAT_MAP: u8 = 2;
 const PEEK: u8 = 11;
 // `CacheBiConsumers.Externalizer`, and its `ExternalizerId` of a consumer of objects
 const ID_CACHE_BI_CONSUMERS: u8 = 0x96;
@@ -45,6 +48,12 @@ const OBJECT_CONSUMER: u8 = 0;
 // `PublisherReducersExternalizer.ExternalizerId`
 const SUM_REDUCER: u8 = 15;
 const SUM_FINALIZER: u8 = 16;
+const COLLECTOR_FINALIZER: u8 = 4;
+const COLLECTOR_REDUCER: u8 = 5;
+
+/// What `CacheCollectors.collector(supplier)` is written as, before the supplier: an object of a foreign externalizer,
+/// named by its class.
+const CACHE_COLLECTOR: &[u8] = b"\x04\x02\x90\x00\x00\x00Uorg.infinispan.stream.CacheCollectors$CollectorSupplier$CollectorSupplierExternalizer";
 
 /// `DeliveryGuarantee.EXACTLY_ONCE`, what a rehash-aware stream asks for.
 pub const EXACTLY_ONCE: u8 = 2;
@@ -74,6 +83,8 @@ pub enum StreamOp {
     Filter(UserValue),
     /// `map(function)`.
     Map(UserValue),
+    /// `flatMap(function)`.
+    FlatMap(UserValue),
     /// `peek(CacheBiConsumers.objectConsumer(action))`, which is how `forEach(BiConsumer<Cache, R>)` runs `action`.
     ForEach(UserValue),
 }
@@ -82,7 +93,7 @@ impl StreamOp {
     /// The function the operation carries.
     pub fn function(&self) -> &UserValue {
         match self {
-            StreamOp::Filter(f) | StreamOp::Map(f) | StreamOp::ForEach(f) => f,
+            StreamOp::Filter(f) | StreamOp::Map(f) | StreamOp::FlatMap(f) | StreamOp::ForEach(f) => f,
         }
     }
 }
@@ -110,12 +121,22 @@ pub struct InitialPublisher {
     pub topology_id: i32,
 }
 
-/// `ReductionPublisherRequestCommand` of a `count()`.
+/// How a reduction folds the results of a stream.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reducer {
+    /// `count()`: how many there are.
+    Count,
+    /// `collect(CacheCollectors.collector(supplier))`, with the supplier of `groupingBy(identity(), counting())`: how
+    /// often each one occurs.
+    GroupAndCount(UserValue),
+}
+
+/// `ReductionPublisherRequestCommand`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reduction {
-    /// The segments to count.
+    /// The segments to reduce.
     pub segments: IntSet,
-    /// Keys not to count.
+    /// Keys to leave out.
     pub excluded_keys: Vec<CacheObject>,
     /// `Flag` bits.
     pub flags: i64,
@@ -123,6 +144,8 @@ pub struct Reduction {
     pub guarantee: u8,
     /// The intermediate operations.
     pub ops: Vec<StreamOp>,
+    /// What is done with the results.
+    pub reducer: Reducer,
     /// The topology the command was sent in.
     pub topology_id: i32,
 }
@@ -181,7 +204,11 @@ impl StreamCommand {
             CacheObject::User(u) => Some(u),
             _ => None,
         });
-        ops.iter().map(StreamOp::function).chain(keys).collect()
+        let supplier = match self {
+            StreamCommand::Reduction(Reduction { reducer: Reducer::GroupAndCount(s), .. }) => Some(s),
+            _ => None,
+        };
+        ops.iter().map(StreamOp::function).chain(keys).chain(supplier).collect()
     }
 
     /// `writeTo`, then the topology id of a `TopologyAffectedCommand`.
@@ -219,8 +246,16 @@ impl StreamCommand {
                 o.w.write_boolean(false); // the transformer and the finalizer differ
                 o.write_internal_header(ID_CACHE_STREAM_INTERMEDIATE_REDUCER);
                 write_ops(o, &c.ops);
-                write_reducer(o, SUM_REDUCER);
-                write_reducer(o, SUM_FINALIZER);
+                match &c.reducer {
+                    Reducer::Count => {
+                        write_reducer(o, SUM_REDUCER);
+                        write_reducer(o, SUM_FINALIZER);
+                    }
+                    Reducer::GroupAndCount(supplier) => {
+                        write_collector(o, COLLECTOR_REDUCER, supplier);
+                        write_collector(o, COLLECTOR_FINALIZER, supplier);
+                    }
+                }
                 o.w.write_int(c.topology_id);
             }
         }
@@ -256,20 +291,26 @@ impl StreamCommand {
                 let flags = i.r.read_long()?;
                 entry_stream(i)?;
                 if i.r.read_boolean()? {
-                    return Err(Error::Malformed("unsupported stream operation: only count() is reduced".into()));
+                    return Err(Error::Malformed("unsupported stream reduction".into()));
                 }
                 let ops = if next_is(i, ID_CACHE_STREAM_INTERMEDIATE_REDUCER) {
                     i.expect_internal(ID_CACHE_STREAM_INTERMEDIATE_REDUCER, "a stream's reducer")?;
-                    let ops = read_ops(i)?;
-                    read_reducer(i, SUM_REDUCER)?;
-                    ops
+                    read_ops(i)?
                 } else {
-                    read_reducer(i, SUM_REDUCER)?;
                     Vec::new()
                 };
-                read_reducer(i, SUM_FINALIZER)?;
+                let reducer = match read_reducer(i)? {
+                    SUM_REDUCER => Reducer::Count,
+                    COLLECTOR_REDUCER => Reducer::GroupAndCount(read_collector(i)?),
+                    other => return Err(Error::UnknownTag { what: "unsupported stream reducer", value: other as i64 }),
+                };
+                match (read_reducer(i)?, &reducer) {
+                    (SUM_FINALIZER, Reducer::Count) => {}
+                    (COLLECTOR_FINALIZER, Reducer::GroupAndCount(_)) => _ = read_collector(i)?,
+                    (other, _) => return Err(Error::UnknownTag { what: "unsupported stream finalizer", value: other as i64 }),
+                }
                 let topology_id = i.r.read_int()?;
-                StreamCommand::Reduction(Reduction { segments, excluded_keys, flags, guarantee, ops, topology_id })
+                StreamCommand::Reduction(Reduction { segments, excluded_keys, flags, guarantee, ops, reducer, topology_id })
             }
             other => return Err(Error::UnknownTag { what: "stream command id", value: other as i64 }),
         })
@@ -339,6 +380,7 @@ fn write_ops(o: &mut ObjectOutput, ops: &[StreamOp]) {
         o.w.write_unsigned_byte(match op {
             StreamOp::Filter(_) => FILTER,
             StreamOp::Map(_) => MAP,
+            StreamOp::FlatMap(_) => FLAT_MAP,
             StreamOp::ForEach(_) => PEEK,
         });
         if matches!(op, StreamOp::ForEach(_)) {
@@ -377,6 +419,7 @@ fn read_ops(i: &mut ObjectInput) -> Result<Vec<StreamOp>> {
             FILTER => StreamOp::Filter(function),
             MAP => StreamOp::Map(function),
             PEEK => StreamOp::ForEach(function),
+            FLAT_MAP => StreamOp::FlatMap(function),
             other => return Err(Error::UnknownTag { what: "unsupported intermediate operation of a stream", value: other as i64 }),
         });
     }
@@ -388,11 +431,24 @@ fn write_reducer(o: &mut ObjectOutput, id: u8) {
     o.w.write_unsigned_byte(id);
 }
 
-fn read_reducer(i: &mut ObjectInput, want: u8) -> Result<()> {
-    i.expect_internal(ID_PUBLISHER_REDUCERS, "unsupported stream operation: only count() is reduced")?;
-    match i.r.read_unsigned_byte()? {
-        id if id == want => Ok(()),
-        other => Err(Error::UnknownTag { what: "unsupported stream reducer", value: other as i64 }),
+fn read_reducer(i: &mut ObjectInput) -> Result<u8> {
+    i.expect_internal(ID_PUBLISHER_REDUCERS, "unsupported stream operation")?;
+    i.r.read_unsigned_byte()
+}
+
+fn write_collector(o: &mut ObjectOutput, id: u8, supplier: &UserValue) {
+    write_reducer(o, id);
+    o.w.write_raw(CACHE_COLLECTOR);
+    o.write_user_value(supplier);
+}
+
+fn read_collector(i: &mut ObjectInput) -> Result<UserValue> {
+    if i.r.read_raw(CACHE_COLLECTOR.len())? != CACHE_COLLECTOR {
+        return Err(Error::Malformed("unsupported stream collector: only those of CacheCollectors".into()));
+    }
+    match i.read_cache_object()? {
+        CacheObject::User(u) => Ok(u),
+        other => Err(Error::Malformed(format!("unsupported stream collector {other:?}"))),
     }
 }
 
@@ -442,13 +498,22 @@ pub struct PublisherResponse {
     pub keys: Option<Vec<CacheObject>>,
 }
 
-/// `SegmentPublisherResult` of a `count()`.
+/// `SegmentPublisherResult`: what a reduction made of the segments it answered for.
 #[derive(Debug, Clone, PartialEq)]
-pub struct CountResult {
-    /// Segments not counted, to be asked again.
+pub struct SegmentResult {
+    /// Segments not reduced, to be asked again.
     pub suspected: Option<IntSet>,
-    /// The count of the others.
-    pub count: i64,
+    /// The result of the others.
+    pub value: Reduced,
+}
+
+/// The result of a [`Reducer`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reduced {
+    /// `count()`'s.
+    Count(i64),
+    /// Each result with its count, as the map of `counting()`'s `long[1]` containers that Java sends.
+    Groups(Vec<(CacheObject, CacheObject)>),
 }
 
 fn write_optional_segments(o: &mut ObjectOutput, s: Option<&IntSet>) {
@@ -521,20 +586,36 @@ impl PublisherResponse {
     }
 }
 
-impl CountResult {
+impl SegmentResult {
     /// `writeObject` of the result.
     pub(crate) fn write(&self, o: &mut ObjectOutput) {
         o.write_internal_header(ID_SEGMENT_PUBLISHER_RESULT);
         write_optional_segments(o, self.suspected.as_ref());
-        o.write_cache_object(&CacheObject::Primitive(PrimitiveValue::LongObj(self.count)));
+        match &self.value {
+            Reduced::Count(count) => o.write_cache_object(&CacheObject::Primitive(PrimitiveValue::LongObj(*count))),
+            Reduced::Groups(groups) => {
+                o.write_internal_header(ID_MAPS);
+                o.w.write_unsigned_byte(HASH_MAP);
+                o.write_map(groups);
+            }
+        }
     }
 
     /// `readObject` of one.
     pub(crate) fn read(i: &mut ObjectInput) -> Result<Self> {
         i.expect_internal(ID_SEGMENT_PUBLISHER_RESULT, "a segment publisher result")?;
         let suspected = read_optional_segments(i)?;
+        let mut peek = i.r;
+        if peek.read_unsigned_byte()? == ID_INTERNAL && peek.read_unsigned_byte()? == ID_MAPS {
+            i.expect_internal(ID_MAPS, "a map")?;
+            let kind = i.r.read_unsigned_byte()?;
+            if kind != HASH_MAP {
+                return Err(Error::UnknownTag { what: "map of a collect", value: kind as i64 });
+            }
+            return Ok(Self { suspected, value: Reduced::Groups(i.read_map()?) });
+        }
         match i.read_cache_object()? {
-            CacheObject::Primitive(PrimitiveValue::LongObj(count)) => Ok(Self { suspected, count }),
+            CacheObject::Primitive(PrimitiveValue::LongObj(count)) => Ok(Self { suspected, value: Reduced::Count(count) }),
             other => Err(Error::Malformed(format!("a count of {other:?}"))),
         }
     }

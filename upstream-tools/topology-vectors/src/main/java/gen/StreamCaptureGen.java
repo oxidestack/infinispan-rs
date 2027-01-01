@@ -8,6 +8,7 @@ import java.util.function.Consumer;
 
 import org.infinispan.Cache;
 import org.infinispan.CacheStream;
+import org.infinispan.stream.CacheCollectors;
 import org.infinispan.commons.marshall.StreamingMarshaller;
 import org.infinispan.configuration.cache.CacheMode;
 import org.infinispan.configuration.cache.ConfigurationBuilder;
@@ -54,6 +55,10 @@ public class StreamCaptureGen {
          scenario("foreach-remove", () -> stream().filter(new AppTypes.EntryNamed("v1"))
                .map(new AppTypes.EntryPart(false)).forEach(new AppTypes.RemoveKey()));
          for (int i = 0; i < 12; i++) cache.put("k" + i, new AppTypes.Item("v" + i, 1));
+         scenario("collect", () -> stream().map(new AppTypes.EntryPart(true)).flatMap(new AppTypes.Letters())
+               .collect(CacheCollectors.collector(new AppTypes.GroupAndCount())));
+         scenario("collect-filter", () -> stream().filter(new AppTypes.EntryNamed("v1")).map(new AppTypes.EntryPart(true))
+               .collect(CacheCollectors.collector(new AppTypes.GroupAndCount())));
          scenario("iterate-closed", () -> {
             try (CacheStream<?> s = stream().distributedBatchSize(1)) {
                s.iterator().next();
@@ -85,7 +90,7 @@ public class StreamCaptureGen {
          String type = o.getClass().getSimpleName();
          if (o instanceof org.infinispan.remoting.responses.SuccessfulResponse<?> r && r.getResponseValue() != null) {
             type = r.getResponseValue().getClass().getSimpleName();
-            if (!type.contains("Publisher")) continue;
+            if (!type.contains("Publisher") && !name.startsWith("collect")) continue;
          } else if (!type.contains("Publisher")) {
             continue;
          }

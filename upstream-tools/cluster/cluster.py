@@ -34,6 +34,7 @@ Every member answers one line per command (ClusterMember.java and examples/clust
   view -> VIEW <members of the cluster view>
   stream count|iterate <prefix|-> <key|name|-> -> OK <results> [<sum of their Java hash codes>]
       over entrySet().stream(), filtered on the values' prefix and mapped to the key or the value's name
+  collect <filter> -> OK <letter=count,...> of the values of the entries the filter keeps
   foreach remove <prefix> -> OK             a forEach that removes the keys of the values with this prefix
   foreach lifespan <prefix> <ms> -> OK      a forEach that gives those entries a lifespan
   sopen <prefix|-> <map> -> OK <read>       sdrain -> OK <results> <sum>: one iteration, read in two parts
@@ -396,7 +397,16 @@ class Cluster:
             for member in self.members.values():
                 member.expect(f"stream count {filtered} {mapped}", f"OK {count}")
                 member.expect(f"stream iterate {filtered} {mapped}", f"OK {count} {total}")
+        self.collect()
         self.for_each()
+
+    def collect(self):
+        """Every member, Java or Rust, groups and counts the letters of the values of each stream, and gets the same."""
+        for filtered in sorted({filtered for filtered, _ in STREAMS}):
+            command = "collect " + filtered
+            answers = {name: member.ask(command) for name, member in self.members.items()}
+            if len(set(answers.values())) != 1 or not next(iter(answers.values())).startswith("OK "):
+                raise Failure(f"{command}: the members answer differently: {answers}")
 
     def for_each(self):
         """Every member, Java or Rust, starts a `forEach` that writes from the owner of each entry: one removes keys, one

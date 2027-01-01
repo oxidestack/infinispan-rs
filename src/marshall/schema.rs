@@ -110,6 +110,12 @@ pub trait Runnable: Send + Sync {
     fn run(&self, manager: &CacheManager) -> std::result::Result<(), Throwable>;
 }
 
+/// `Function<R, Stream<S>>` of an application: the `flatMap` of a stream, after a `map`.
+pub trait FlatMapper: Send + Sync {
+    /// `apply(value)`: the values the stream continues with.
+    fn apply(&self, value: &CacheObject) -> Result<Vec<CacheObject>>;
+}
+
 /// `java.util.function.BiConsumer<Cache, R>` of an application: what a stream's `forEach` runs, with the cache, on the
 /// member that holds the result.
 pub trait CacheConsumer: Send + Sync {
@@ -132,6 +138,8 @@ struct Registration {
     manager_function: Option<Read<dyn ManagerFunction>>,
     runnable: Option<Read<dyn Runnable>>,
     cache_consumer: Option<Read<dyn CacheConsumer>>,
+    flat_mapper: Option<Read<dyn FlatMapper>>,
+    group_and_count: bool,
     entry_predicate: Option<Read<dyn EntryPredicate>>,
     entry_function: Option<Read<dyn EntryFunction>>,
     equals: Option<Equals>,
@@ -216,6 +224,8 @@ impl Schema {
             registration.manager_function = registration.manager_function.or(old.manager_function);
             registration.runnable = registration.runnable.or(old.runnable);
             registration.cache_consumer = registration.cache_consumer.or(old.cache_consumer);
+            registration.flat_mapper = registration.flat_mapper.or(old.flat_mapper);
+            registration.group_and_count |= old.group_and_count;
             registration.entry_predicate = registration.entry_predicate.or(old.entry_predicate);
             registration.entry_function = registration.entry_function.or(old.entry_function);
             registration.equals = registration.equals.or(old.equals);
@@ -279,6 +289,16 @@ impl Schema {
         self.add::<C>(Registration { cache_consumer: Some(|body| Ok(Box::new(body_of::<C>(body)?))), ..Registration::default() })
     }
 
+    /// A shipped [`FlatMapper`].
+    pub fn flat_mapper<F: Message + FlatMapper + 'static>(&mut self) -> Result<()> {
+        self.add::<F>(Registration { flat_mapper: Some(|body| Ok(Box::new(body_of::<F>(body)?))), ..Registration::default() })
+    }
+
+    /// A shipped `Supplier` of `Collectors.groupingBy(identity(), counting())`, what a stream's `collect` counts with.
+    pub fn group_and_count<S: Message + 'static>(&mut self) -> Result<()> {
+        self.add::<S>(Registration { group_and_count: true, ..Registration::default() })
+    }
+
     /// A shipped [`EntryPredicate`].
     pub fn entry_predicate<P: Message + EntryPredicate + 'static>(&mut self) -> Result<()> {
         self.add::<P>(Registration { entry_predicate: Some(|body| Ok(Box::new(body_of::<P>(body)?))), ..Registration::default() })
@@ -335,6 +355,21 @@ impl Schema {
     /// The consumer with a cache `value` is.
     pub fn read_cache_consumer(&self, value: &UserValue) -> Result<Box<dyn CacheConsumer>> {
         self.read(value, |r| r.cache_consumer, "BiConsumer")
+    }
+
+    /// The flat mapper `value` is.
+    pub fn read_flat_mapper(&self, value: &UserValue) -> Result<Box<dyn FlatMapper>> {
+        self.read(value, |r| r.flat_mapper, "Function")
+    }
+
+    /// Fails unless `value` is a registered supplier of [`Self::group_and_count`].
+    pub fn check_group_and_count(&self, value: &UserValue) -> Result<()> {
+        let (ty, _) = open(value.bytes())?;
+        match self.types.get(&ty) {
+            Some(r) if r.group_and_count => Ok(()),
+            Some(_) => Err(Error::Malformed(format!("{ty:?} is not a registered Supplier"))),
+            None => Err(unknown(&ty)),
+        }
     }
 
     /// The predicate `value` is.

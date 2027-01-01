@@ -2,7 +2,7 @@
 //! and written back byte for byte.
 
 use infinispan::commands::rpc::{CacheRpcCommand, CacheRpcPayload};
-use infinispan::commands::stream::{StreamCommand, StreamItem, StreamOp};
+use infinispan::commands::stream::{Reduced, Reducer, StreamCommand, StreamItem, StreamOp};
 use infinispan::topology::messages::{Response, ResponseValue};
 use infinispan::topology::wire::{ObjectInput, ObjectOutput};
 
@@ -33,7 +33,7 @@ fn every_recorded_frame_is_read_and_written_back() {
             assert_eq!(out.into_bytes(), bytes, "{label}");
         }
     }
-    assert_eq!(commands, 15);
+    assert_eq!(commands, 17);
 }
 
 #[test]
@@ -63,6 +63,11 @@ fn the_recorded_frames_say_what_java_was_asked() {
         assert!(matches!(c.ops.last(), Some(StreamOp::ForEach(_))), "{label}");
         assert_eq!(c.track_keys, label.starts_with("foreach-remove"), "{label}");
     }
-    let ResponseValue::Count(count) = answer("count/SegmentPublisherResult") else { panic!() };
-    assert_eq!(count.count, 2);
+    let StreamCommand::Reduction(r) = command("collect/ReductionPublisherRequestCommand") else { panic!() };
+    assert!(matches!(r.ops[..], [StreamOp::Map(_), StreamOp::FlatMap(_)]));
+    assert!(matches!(r.reducer, Reducer::GroupAndCount(_)));
+    let ResponseValue::Reduced(groups) = answer("collect/SegmentPublisherResult") else { panic!() };
+    assert!(matches!(&groups.value, Reduced::Groups(g) if g.len() == 6), "{groups:?}");
+    let ResponseValue::Reduced(count) = answer("count/SegmentPublisherResult") else { panic!() };
+    assert_eq!(count.value, Reduced::Count(2));
 }

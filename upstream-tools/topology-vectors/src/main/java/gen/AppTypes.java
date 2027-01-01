@@ -7,6 +7,10 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
+import java.util.stream.Collector;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.infinispan.Cache;
 import org.infinispan.context.Flag;
@@ -265,9 +269,35 @@ public final class AppTypes {
       }
    }
 
+   /** Each character of a result as a string of its own: a {@code flatMap} of a stream. */
+   @ProtoTypeId(100023)
+   public static final class Letters implements Function<Object, Stream<Object>> {
+      @ProtoFactory
+      Letters() {
+      }
+
+      @Override
+      public Stream<Object> apply(Object o) {
+         return ((String) o).chars().mapToObj(c -> String.valueOf((char) c));
+      }
+   }
+
+   /** How often each result occurs: the supplier of a {@code collect}'s collector. */
+   @ProtoTypeId(100024)
+   public static final class GroupAndCount implements Supplier<Collector<Object, ?, Map<Object, Long>>> {
+      @ProtoFactory
+      GroupAndCount() {
+      }
+
+      @Override
+      public Collector<Object, ?, Map<Object, Long>> get() {
+         return Collectors.groupingBy(Function.identity(), Collectors.counting());
+      }
+   }
+
    @ProtoSchema(includeClasses = {Item.class, Key.class, Append.class, HasPrefix.class, ReloadCertificate.class,
          Record.class, Seen.class, Fail.class, Alien.class, EntryNamed.class, EntryPart.class, Keep.class,
-         RemoveKey.class, Relifespan.class},
+         RemoveKey.class, Relifespan.class, Letters.class, GroupAndCount.class},
          schemaFileName = "app.proto", schemaFilePath = "proto", schemaPackageName = "app", service = false)
    public interface AppSchema extends GeneratedSchema {
    }

@@ -3,7 +3,7 @@
 //! mapped, local only, and while members join and leave.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ use infinispan::commands::object::{CacheObject, UserValue};
 use infinispan::commands::stream::{StreamCommand, StreamItem};
 use infinispan::commands::write::flags;
 use infinispan::marshall::Result;
-use infinispan::marshall::schema::{BiFunction, CacheConsumer, EntryFunction, EntryPredicate, Predicate, Schema};
+use infinispan::marshall::schema::{BiFunction, CacheConsumer, EntryFunction, EntryPredicate, FlatMapper, Predicate, Schema};
 use infinispan::protostream::{self, Message, TagReader, TagWriter, TypeRef};
 
 mod common_dist_cache;
@@ -80,6 +80,8 @@ one_string_message!(RemoveKey, 100103);
 
 /// How often the [`RemoveKey`] of the test that counts them ran, over every member of the cluster.
 static REMOVED: AtomicUsize = AtomicUsize::new(0);
+/// The keys the [`RemoveKey`] named `recorded` was given.
+static REACHED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 impl CacheConsumer for RemoveKey {
     fn accept<'a>(&'a self, cache: &'a Cache, item: &'a StreamItem) -> BoxFuture<'a, Result<()>> {
@@ -88,6 +90,9 @@ impl CacheConsumer for RemoveKey {
                 REMOVED.fetch_add(1, Ordering::SeqCst);
             }
             let StreamItem::Object(key) = item else { panic!("a key") };
+            if self.0 == "recorded" {
+                REACHED.lock().unwrap().insert(key_of(item));
+            }
             let silently = flags::ZERO_LOCK_ACQUISITION_TIMEOUT | flags::FAIL_SILENTLY | flags::IGNORE_RETURN_VALUES;
             cache.with_flags(silently).remove(key).await.expect("removed");
             Ok(())
@@ -123,6 +128,41 @@ impl BiFunction for Keep {
     }
 }
 
+/// A `flatMap`: each character of a result.
+struct Letters;
+/// `GroupAndCountCollectorSupplier`.
+struct GroupAndCount;
+
+macro_rules! empty_message {
+    ($name:ident, $id:literal) => {
+        impl Message for $name {
+            const TYPE: TypeRef<'static> = TypeRef::Id($id);
+
+            fn encode(&self, _w: &mut TagWriter) -> protostream::Result<()> {
+                Ok(())
+            }
+
+            fn decode(r: &mut TagReader<'_>) -> protostream::Result<Self> {
+                loop {
+                    match r.read_tag()? {
+                        0 => return Ok($name),
+                        tag => _ = r.skip_field(tag)?,
+                    }
+                }
+            }
+        }
+    };
+}
+
+empty_message!(Letters, 100106);
+empty_message!(GroupAndCount, 100107);
+
+impl FlatMapper for Letters {
+    fn apply(&self, value: &CacheObject) -> Result<Vec<CacheObject>> {
+        Ok(value.as_str().unwrap().chars().map(|c| s(&c.to_string())).collect())
+    }
+}
+
 /// `LoginFailuresLifespanUpdate`: gives the entry it is given the lifespan it names, in milliseconds.
 impl CacheConsumer for Relifespan {
     fn accept<'a>(&'a self, cache: &'a Cache, item: &'a StreamItem) -> BoxFuture<'a, Result<()>> {
@@ -145,6 +185,8 @@ fn configure(owners: i32) -> impl Fn(CacheConfig) -> CacheConfig {
         schema.cache_consumer::<RemoveKey>().unwrap();
         schema.cache_consumer::<Relifespan>().unwrap();
         schema.bi_function::<Keep>().unwrap();
+        schema.flat_mapper::<Letters>().unwrap();
+        schema.group_and_count::<GroupAndCount>().unwrap();
         c.distributed(owners).with_schema(Arc::new(schema))
     }
 }
@@ -372,17 +414,46 @@ async fn a_local_for_each_consumes_what_the_member_holds() {
     assert_eq!(cache.entry_stream().count().await.unwrap() as usize, 100 - held);
 }
 
-/// `DistributedStreamRehashTest`'s shape for `forEach`: nothing is left over when members join and leave under it.
+/// `DistributedStreamRehashTest`'s shape for `forEach`: every entry is reached when members join and leave under it.
 #[tokio::test(flavor = "multi_thread")]
 async fn for_each_reaches_every_entry_through_a_join_and_a_leave() {
     let c = Arc::new(ReplCluster::start_with(3, &[CACHE], configure(2)).await);
     fill(&c, 300).await;
     let removing = {
         let cache = c.cache(0, CACHE);
-        tokio::spawn(async move { cache.entry_stream().map(of(KeyOf("key".into()))).distributed_batch_size(1).for_each(of(RemoveKey("uncounted".into()))).await })
+        tokio::spawn(async move { cache.entry_stream().map(of(KeyOf("key".into()))).distributed_batch_size(1).for_each(of(RemoveKey("recorded".into()))).await })
     };
     c.add_node_and_join(&[CACHE], configure(2)).await;
     c.kill_node(2);
     removing.await.unwrap().unwrap();
-    assert_eq!(c.cache(0, CACHE).entry_stream().count().await.unwrap(), 0);
+    assert_eq!(*REACHED.lock().unwrap(), (0..300).map(|i| format!("k{i}")).collect());
+}
+
+/// How often each letter of `k<i>` occurs.
+fn letters(keys: std::ops::Range<usize>) -> BTreeMap<String, u64> {
+    let mut want = BTreeMap::new();
+    for c in keys.flat_map(|i| format!("k{i}").chars().collect::<Vec<_>>()) {
+        *want.entry(c.to_string()).or_default() += 1;
+    }
+    want
+}
+
+async fn grouped(stream: &CacheStream) -> BTreeMap<String, u64> {
+    let groups = stream.group_and_count(of(GroupAndCount)).await.unwrap();
+    groups.into_iter().map(|(value, n)| (value.as_str().unwrap().to_string(), n)).collect()
+}
+
+/// The shape of the authenticated-client-sessions count of an application: `filter`, `map`, `flatMap`, then
+/// `collect(CacheCollectors.collector(GroupAndCountCollectorSupplier))`.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_member_collects_the_same_groups() {
+    for owners in [1, 2] {
+        let c = ReplCluster::start_with(3, &[CACHE], configure(owners)).await;
+        fill(&c, 200).await;
+        for node in 0..3 {
+            let stream = c.cache(node, CACHE).entry_stream().map(of(KeyOf(String::new()))).flat_map(of(Letters));
+            assert_eq!(grouped(&stream).await, letters(0..200), "node {node}, owners {owners}");
+            assert_eq!(stream.count().await.unwrap(), letters(0..200).values().sum::<u64>());
+        }
+    }
 }

@@ -879,7 +879,7 @@ needs the sources: `git submodule update --init`.
 | `core/stream/BaseStreamIteratorEvictionTest` | in | not yet | distributed and local streams (publisher commands) |
 | `core/stream/BaseStreamIteratorTest` | in | partial 2/12 | distributed and local streams (publisher commands) |
 | `core/stream/BaseStreamIteratorWithLoaderTest` | out | - | persistence stores |
-| `core/stream/BaseStreamTest` | in | partial 4/123 | distributed and local streams (publisher commands) |
+| `core/stream/BaseStreamTest` | in | partial 5/123 | distributed and local streams (publisher commands) |
 | `core/stream/DenyReadWritesStreamTest` | out | - | partition handling and conflict resolution: only the default availability on merge is ported |
 | `core/stream/DistributedIteratorEvictionTest` | in | no test methods | distributed and local streams (publisher commands) |
 | `core/stream/DistributedNonRehashStreamTest` | in | no test methods | distributed and local streams (publisher commands) |
