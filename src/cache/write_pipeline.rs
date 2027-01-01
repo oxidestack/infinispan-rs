@@ -1003,7 +1003,7 @@ impl CacheEngine {
         // read through the interceptor chain: `EntryFactoryImpl.getFromContainer` peeks (no eviction access)
         let value = self.container.peek(&g.key).map(|e| {
             let mortal = e.metadata.map(|m| m.lifespan_ms()).filter(|l| *l >= 0).map(|l| (0, l));
-            Box::new(ResponseValue::InternalCacheValue(InternalCacheValue { value: e.value, mortal }))
+            Box::new(ResponseValue::InternalCacheValue(InternalCacheValue { value: e.value, mortal, transient: None }))
         });
         Some(Response::Successful(value))
     }

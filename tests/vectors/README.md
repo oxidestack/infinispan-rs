@@ -37,6 +37,9 @@ the files exactly; the tests compare what they build with such a map's entries s
 they decode from Java re-encodes byte for byte. Where a vector is a serialised object, the bytes come from
 the real `GlobalMarshaller` of a started (non-clustered) `DefaultCacheManager`, not from a stub.
 
+- `marshaller_values.hex` — values, `String[]`/`Object[]` arrays and transient `InternalCacheValue` responses as the
+  real `GlobalMarshaller` writes them, and (`java:` lines) the JDK serialization streams of the scalar types the
+  Java serialization marshaller tests use.
 - `murmur_hash3.hex` — `MurmurHash3` x64 128/64/32 over `byte[]`/`long[]`, `hash(int)`,
   `hash(String)` (UTF-16 code units, incl. lone surrogates) and `HashFunctionPartitioner.getSegment`
   with 256 and 7 segments.

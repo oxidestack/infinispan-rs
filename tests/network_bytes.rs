@@ -77,8 +77,9 @@ fn a_truncated_address_is_a_decode_error() {
 fn a_negative_length_is_a_decode_error() {
     assert_eq!(ByteReader::new(&[1]).read_raw(usize::MAX), Err(Error::Eof));
     assert!(ByteReader::new(&[0xff, 0xff, 0xff, 0xff, 0]).read_utf().is_err());
-    // ID_ARRAY, large, all null, length -1
-    assert!(read_nullable(&mut ByteReader::new(&[6, 0xc0 | 0x28 | 1, 0xff, 0xff, 0xff, 0xff])).is_err());
+    // ID_ARRAY, large, all null, Object[], length -1
+    let bytes = [6, 0xc0 | 0x28 | 7, 0, 0xff, 0xff, 0xff, 0xff];
+    assert!(matches!(read_nullable(&mut ByteReader::new(&bytes)), Err(Error::Malformed(_))));
     // lambda with 2^31-1 captured arguments
     let mut b = vec![0u8; 4 * 7 + 4 + 4];
     b.extend([0x7f, 0xff, 0xff, 0xff, 0x0f]);
@@ -93,16 +94,17 @@ fn an_over_long_size_is_a_decode_error() {
 
 #[test]
 fn an_all_null_array_that_costs_nothing_on_the_wire_is_bounded() {
-    assert!(read_nullable(&mut ByteReader::new(&[6, 0xc0 | 0x28 | 1, 0x7f, 0xff, 0xff, 0xff])).is_err());
+    let bytes = [6, 0xc0 | 0x28 | 7, 0, 0x7f, 0xff, 0xff, 0xff];
+    assert!(matches!(read_nullable(&mut ByteReader::new(&bytes)), Err(Error::Malformed(_))));
 }
 
 #[test]
 fn nested_arrays_are_bounded() {
     let mut b = Vec::new();
     for _ in 0..1_000_000 {
-        b.extend([6, 0x41, 0]); // ID_ARRAY, small, mixed, one element
+        b.extend([6, 0x40 | 7, 0, 0]); // ID_ARRAY, small, mixed, Object[], one element
     }
-    assert!(read_nullable(&mut ByteReader::new(&b)).is_err());
+    assert!(matches!(read_nullable(&mut ByteReader::new(&b)), Err(Error::Malformed(_))));
 }
 
 #[test]
