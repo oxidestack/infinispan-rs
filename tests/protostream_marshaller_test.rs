@@ -1,12 +1,15 @@
-//! `ProtoStreamMarshallerTest` (commons), `ProtostreamUserMarshallerTest` and
-//! `ServiceLoadSerializationContextInitializerTest` (core), 15.0.19.Final: the ProtoStream user marshaller is
+//! `ProtoStreamMarshallerTest` (commons), `ProtostreamUserMarshallerTest`,
+//! `ServiceLoadSerializationContextInitializerTest` and `MarshallerPickAfterCacheRestart` (core), 15.0.19.Final: the ProtoStream user marshaller is
 //! [`Value`] for the basic types and a [`Schema`] of [`Message`] codecs for an application's.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use infinispan::cache::testing::ReplCluster;
+use infinispan::cache::write_pipeline::CacheConfig;
 use infinispan::commands::object::{CacheObject, UserValue};
 use infinispan::marshall::Error;
+use infinispan::marshall::primitives::PrimitiveValue;
 use infinispan::marshall::schema::Schema;
 use infinispan::protostream::wrapped::{Instant, Value};
 use infinispan::protostream::{self, Message, TagReader, TagWriter, TypeRef};
@@ -98,5 +101,27 @@ async fn registered_objects_are_marshalled_and_put() {
         cluster.cache(0, "c").put(&key, &value).await.unwrap();
         assert_eq!(cluster.cache(0, "c").engine().local_get(&key), Some(value.clone()));
         assert_eq!(cluster.cache(1, "c").engine().local_get(&key), Some(value));
+    }
+}
+
+/// A cache that is stopped and started again still marshals with the application's types. Upstream stores
+/// binary, which the port has no choice about: a value travels as its marshalled bytes.
+#[tokio::test]
+async fn the_marshaller_is_picked_again_after_a_cache_restart() {
+    let mut schema = Schema::default();
+    schema.message::<ExampleUserPojo>().unwrap();
+    let schema = Arc::new(schema);
+    let config = || CacheConfig::new("c").with_schema(Arc::clone(&schema));
+    let cluster = ReplCluster::start_with(2, &["c"], |_| config()).await;
+
+    cluster.stop_cache(1, "c").await;
+    cluster.start_cache_with(1, "c", config()).await.unwrap();
+    cluster.nodes.wait_for_no_rebalance(&[0, 1], "c", Duration::from_secs(20)).await.unwrap();
+    cluster.wait_for_engines(Duration::from_secs(20)).await;
+
+    let key = CacheObject::Primitive(PrimitiveValue::IntObj(1));
+    for value in [CacheObject::string("value1"), CacheObject::User(UserValue::of(&ExampleUserPojo("value1".into())).unwrap())] {
+        cluster.cache(1, "c").put(&key, &value).await.unwrap();
+        assert_eq!(cluster.cache(0, "c").get(&key).await.unwrap(), Some(value));
     }
 }
