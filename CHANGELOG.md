@@ -17,6 +17,7 @@ its section below.
 - A removed entry came back on a member that was receiving state when it was removed (a remove, a conditional remove
   or an expiration), and a `compute` there counted the version from nothing instead of from the value the others hold.
   A removal retried after a topology change now reaches every owner, [unlike in Java](docs/divergences.md).
+- A write with `FAIL_SILENTLY` that failed returned the error; it now returns nothing, as in Java.
 
 ## [0.1.0] - 2026-11-19
 
