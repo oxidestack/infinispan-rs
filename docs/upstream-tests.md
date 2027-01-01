@@ -296,7 +296,7 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/groups/BaseUtilGroupTest` | in | no test methods | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/groups/GetGroupKeysTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/groups/GroupedKey` | out | - | shared base or helper of other classes, no test method of its own |
-| `core/distribution/groups/GroupsChFunctionalTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/groups/GroupsChFunctionalTest` | in | partial 2/3 | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/groups/KXGrouper` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/distribution/groups/TransactionalGetGroupKeysTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/distribution/groups/WriteSkewGetGroupKeysTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |

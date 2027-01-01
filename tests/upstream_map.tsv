@@ -596,3 +596,5 @@ dist_state_transfer_test::test_multiple_key_command_with_new_key	adapted	WriteOp
 dist_state_transfer_test::test_put_map_during_state_transfer_with_empty_cache	adapted	PutAllDuringJoinTest#testPutMapDuringStateTransferWithEmptyCache	DIST_SYNC only; reads every key where upstream takes size(); holds the requests for state
 dist_state_transfer_test::test_put_map_during_state_transfer_with_populated_cache	adapted	PutAllDuringJoinTest#testPutMapDuringStateTransferWithPopulatedCache	DIST_SYNC only; reads every key where upstream takes size(); holds the requests for state
 dist_state_transfer_test::test_for_failure	adapted	StateTransferLargeObjectTest#testForFailure	strings as the large values
+groups_ch_functional_test::test_grouper	adapted	GroupsChFunctionalTest#testGrouper	compares segments, and holders with the group owners, where upstream compares owner arrays
+groups_ch_functional_test::test_rehash	adapted	GroupsChFunctionalTest#testRehash	the groups by a grouper where upstream takes @Group
