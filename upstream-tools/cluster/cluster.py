@@ -239,6 +239,29 @@ class Cluster:
         if sum(sizes.values()) != self.entries() * copies:
             raise Failure(f"sizes {sizes} do not add up to {copies} copies of {self.entries()} entries")
 
+    def sizes(self):
+        return {name: int(member.ask("size").split(" ")[1]) for name, member in self.members.items()}
+
+    def leave_with_the_only_copies(self, name):
+        """One owner: the survivors keep their own entries and the leaver's are gone."""
+        held = self.sizes()
+        if not held[name]:
+            raise Failure(f"{name} holds nothing to take with it: {held}")
+        self.leave(name)
+        topology = self.stable()
+        after = self.sizes()
+        if sum(after.values()) != self.entries() - held[name] or any(after[m] < held[m] for m in after):
+            raise Failure(f"{name} left with {held[name]} of {self.entries()} entries: {held} became {after}")
+        for member in self.members.values():
+            missing = 0
+            for prefix, n in self.filled.items():
+                missing += int(member.ask(f"checkr {prefix} {n}").split(" ")[1])
+            for key, value in self.single.items():
+                missing += value is not None and member.ask(f"read {key}") != f"VALUE {value}"
+            if missing != held[name]:
+                raise Failure(f"{member.name} misses {missing} entries, {name} held {held[name]}")
+        print(f"PASS {name} left with its {held[name]} entries, the others kept theirs: topology {topology}, {sum(after.values())} entries", flush=True)
+
     def owners_of(self, key):
         java = next(m for name, m in self.members.items() if name != "rs")
         # a located member prints as java1(site-id=lon, rack-id=r1, machine-id=m1)
@@ -407,7 +430,7 @@ def kills(cluster):
 
 
 def one_owner(cluster):
-    """Joins only: with one owner, what a member that leaves or dies held is gone."""
+    """Joins, then a Rust member's leave: with one owner, what a member that leaves held is gone."""
     cluster.start("java1")
     for prefix in ("start-", "@start-"):
         cluster.members["java1"].expect(f"fill {prefix} 100", "OK")
@@ -416,6 +439,7 @@ def one_owner(cluster):
     cluster.step("the Rust member joined a Java coordinator")
     cluster.start("java2")
     cluster.step("a Java member joined")
+    cluster.leave_with_the_only_copies("rs")
 
 
 def cleanup():
