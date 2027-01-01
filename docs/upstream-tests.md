@@ -276,7 +276,7 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/SingleOwnerTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/TestAddress` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/distribution/TestTopologyAwareAddress` | out | - | shared base or helper of other classes, no test method of its own |
-| `core/distribution/TriangleExceptionDuringMarshallingTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/TriangleExceptionDuringMarshallingTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/TriangleOrderManagerTest` | in | ported | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/UnicastInvalidationFuncTest` | out | - | L1 cache |
 | `core/distribution/UnknownCacheStartTest` | in | not yet | cache manager and cache configuration |

@@ -1131,10 +1131,15 @@ impl CacheEngine {
         let command = CacheRpcCommand::from_bytes(request).map_err(|e| CacheError::Remote(e.to_string()))?;
         // Java reads the user objects as it unmarshals the request, and `JGroupsTransport.processRequest` answers
         // with the exception that raises
-        if let Some(e) = command.user_values().into_iter().find_map(|v| self.cfg.schema.check(v).err()) {
+        let mut refusal = command.user_values().into_iter().find_map(|v| self.cfg.schema.check(v).err()).map(|e| {
             log::error!("ISPN000474: Error processing request from {origin:?}: {e}");
-            let exception = ExceptionKind::Generic("java.lang.IllegalArgumentException".into());
-            return Ok(Some(Self::response_bytes(&Response::exception(exception, Some(e.to_string())))));
+            Response::exception(ExceptionKind::Generic("java.lang.IllegalArgumentException".into()), Some(e.to_string()))
+        });
+        // a backup write is one-way and holds a number in its segment's order, so it is refused below, in its turn
+        if !matches!(command.payload, CacheRpcPayload::BackupWrite(_))
+            && let Some(refusal) = &refusal
+        {
+            return Ok(Some(Self::response_bytes(refusal)));
         }
         // PerCacheInboundInvocationHandler / DefaultTopologyRunnable.beforeInvoke: a command sent under a topology this
         // node has not installed yet waits for it, and one sent before this node was a member is ignored
@@ -1156,7 +1161,7 @@ impl CacheEngine {
             CacheRpcPayload::Single(cmd) => self.handle_remote_write(cmd).await,
             CacheRpcPayload::ClusteredGet(g) => self.handle_clustered_get(g),
             CacheRpcPayload::BackupWrite(b) => {
-                self.handle_backup(b).await;
+                self.handle_backup(b, refusal.take()).await;
                 None
             }
             CacheRpcPayload::Ack(a) => {
@@ -1258,25 +1263,29 @@ impl CacheEngine {
 
     /// `TrianglePerCacheInboundInvocationHandler.handleBackupWriteCommand`: a backup owner applies the primary's
     /// writes of a segment in the order the primary numbered them, and acks each to its originator.
-    async fn handle_backup(self: &Arc<Self>, backup: BackupWrite) {
+    ///
+    /// A write this node cannot read (`refusal`) still takes its turn and is acked as failed. Infinispan 15.0.19 drops
+    /// it, and the segment's later writes wait for it until the topology changes
+    /// (`TriangleExceptionDuringMarshallingTest#testExceptionDuringUnmarshalling`, disabled for ISPN-12770).
+    async fn handle_backup(self: &Arc<Self>, backup: BackupWrite, refusal: Option<Response>) {
         let Some(segment) = usize::try_from(backup.segment).ok().filter(|s| *s < self.cfg.num_segments as usize) else {
             log::warn!("Ignoring a backup write of segment {} of cache {}", backup.segment, self.cfg.name);
             return;
         };
         self.await_turn(segment, &backup).await;
-        let result = self.apply_backup(&backup).await;
+        let failure = match refusal {
+            Some(refusal) => Some(refusal),
+            None => self.apply_backup(&backup).await.err().map(|e| match e {
+                Attempt::Retry => Response::exception(ExceptionKind::OutdatedTopology { retry_same_topology: false }, None),
+                Attempt::Fail(e) => exception_response(&e),
+            }),
+        };
         // the next write of the segment may run before the originator hears of this one
         self.order.mark_delivered(segment, backup.sequence, backup.topology_id);
-        let result = match result {
-            Ok(()) => AckResult::Applied { segment: backup.segment },
-            Err(e) => {
-                let exception = match e {
-                    Attempt::Retry => Response::exception(ExceptionKind::OutdatedTopology { retry_same_topology: false }, None),
-                    Attempt::Fail(e) => exception_response(&e),
-                };
-                let Response::Exception(t) = exception else { unreachable!("an exception response") };
-                AckResult::Failed(t)
-            }
+        let result = match failure {
+            None => AckResult::Applied { segment: backup.segment },
+            Some(Response::Exception(t)) => AckResult::Failed(t),
+            Some(_) => unreachable!("an exception response"),
         };
         let Some(originator) = backup.invocation_id.address.clone() else { return };
         let ack = Ack { id: backup.invocation_id.id, topology_id: backup.topology_id, result };
