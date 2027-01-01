@@ -38,6 +38,10 @@ make public-check   # no private name, local path or internal host in a tracked 
 A new dependency needs a licence on the [CNCF's allowed list](https://github.com/cncf/foundation/blob/main/policies-guidance/allowed-third-party-license-policy.md);
 `make deny` checks it.
 
+CI builds against one [jgroups](https://github.com/oxidestack/jgroups) commit, `JGROUPS_REV` in the workflows, so that a
+merge there does not break this repository's builds. A commit that ports to a newer jgroups moves it in `ci.yml`,
+`codeql.yml` and `release.yml`.
+
 ## Commit messages
 
 Every commit follows [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) and is signed off

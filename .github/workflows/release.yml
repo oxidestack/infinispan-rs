@@ -54,6 +54,9 @@ env:
   GIT_CONFIG_COUNT: "1"
   GIT_CONFIG_KEY_0: safe.directory
   GIT_CONFIG_VALUE_0: "*"
+  # The jgroups commit CI builds against (its v5.3 branch). Moved in the commit that ports to a newer one;
+  # ci.yml, codeql.yml and release.yml carry the same value.
+  JGROUPS_REV: 6aa1dd2d40f8579602f1fdf52865f07d45e02137
 
 jobs:
   gate:
@@ -106,7 +109,7 @@ jobs:
           persist-credentials: false
           submodules: false
       # The clustering transport and the cache this crate builds on, sibling checkouts (Cargo.toml's ../jgroups-rs and ../caffeine-rs).
-      - run: git clone --depth 1 --branch v5.3 https://github.com/oxidestack/jgroups.git ../jgroups-rs
+      - run: git init -q ../jgroups-rs && git -C ../jgroups-rs fetch -q --depth 1 https://github.com/oxidestack/jgroups.git "$JGROUPS_REV" && git -C ../jgroups-rs checkout -q FETCH_HEAD
       - run: git clone --depth 1 https://github.com/oxidestack/caffeine-rs.git ../caffeine-rs
       # No cargo cache: a release builds from nothing a branch's run could have written.
       - run: rustup component add clippy
@@ -130,7 +133,7 @@ jobs:
           persist-credentials: false
           submodules: false
       # The clustering transport and the cache this crate builds on, sibling checkouts (Cargo.toml's ../jgroups-rs and ../caffeine-rs).
-      - run: git clone --depth 1 --branch v5.3 https://github.com/oxidestack/jgroups.git ../jgroups-rs
+      - run: git init -q ../jgroups-rs && git -C ../jgroups-rs fetch -q --depth 1 https://github.com/oxidestack/jgroups.git "$JGROUPS_REV" && git -C ../jgroups-rs checkout -q FETCH_HEAD
       - run: git clone --depth 1 https://github.com/oxidestack/caffeine-rs.git ../caffeine-rs
       - id: auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9  # v1.0.6
@@ -202,7 +205,7 @@ jobs:
           persist-credentials: false
           submodules: false
       # The clustering transport and the cache this crate builds on, sibling checkouts (Cargo.toml's ../jgroups-rs and ../caffeine-rs).
-      - run: git clone --depth 1 --branch v5.3 https://github.com/oxidestack/jgroups.git ../jgroups-rs
+      - run: git init -q ../jgroups-rs && git -C ../jgroups-rs fetch -q --depth 1 https://github.com/oxidestack/jgroups.git "$JGROUPS_REV" && git -C ../jgroups-rs checkout -q FETCH_HEAD
       - run: git clone --depth 1 https://github.com/oxidestack/caffeine-rs.git ../caffeine-rs
       - name: cargo publish --dry-run of the pre-release
         env:

@@ -4,7 +4,7 @@
 //!
 //! # How received headers reach this module
 //!
-//! An earlier version found and proved that `JChannel::insert_protocol_below` could never see a
+//! An earlier version found and proved that a protocol inserted into the channel could never see a
 //! correlated header on receipt, for any stack `build_stack` can construct (`NAKACK2`/`UNICAST3`
 //! are unconditionally present and their `drain_ready` bypass skips every protocol above the
 //! buffering one). That gap is closed: `jgroups-rs` gave `JChannel` real `UpHandler` parity —
@@ -505,20 +505,16 @@ mod tests {
     }
 
     // `JGroupsTransport.REQUEST_FLAGS_UNORDERED`/`REPLY_FLAGS` (`:152-157`) actually land on the
-    // wire, not just in this crate's constants — proved by splicing a recording protocol below
-    // `GMS` on both ends (the position both `insert_protocol_below("GMS", ...)` and this crate's
-    // own `RequestCorrelatorHeader` traffic already use) and inspecting the real `Message` each
-    // side's `UpHandler` seam sees before the application ever gets it.
+    // wire, not just in this crate's constants — proved by inserting a recording protocol below
+    // `GMS` on both ends, a position this crate's own `RequestCorrelatorHeader` traffic passes, and
+    // inspecting each real `Message` before the application ever gets it.
     #[tokio::test]
     async fn request_and_reply_flags_match_upstreams_constants_on_the_wire() {
-        use jgroups::stack::AsyncProtocol;
+        use jgroups::stack::{Position, Protocol, ProtocolClass};
         use std::sync::atomic::AtomicI16;
 
         struct FlagRecorder(Arc<AtomicI16>);
-        impl AsyncProtocol for FlagRecorder {
-            fn name(&self) -> &'static str {
-                "FLAG_RECORDER"
-            }
+        impl Protocol for FlagRecorder {
             fn up_message<'a>(&'a self, sender: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
                 Box::pin(async move {
                     if msg.get_header(PROT_ID_REQUEST_CORRELATOR).is_some() {
@@ -533,9 +529,11 @@ mod tests {
         let b_addr = b.local_address().clone();
 
         let seen_request_flags = Arc::new(AtomicI16::new(0));
-        b.inner.channel.insert_protocol_below("GMS", Box::new(FlagRecorder(seen_request_flags.clone()))).await.unwrap();
+        let recorder = ProtocolClass::instance("FLAG_RECORDER", Arc::new(FlagRecorder(seen_request_flags.clone())));
+        b.inner.channel.stack().insert(recorder, Position::Below, "GMS").await.unwrap();
         let seen_reply_flags = Arc::new(AtomicI16::new(0));
-        a.inner.channel.insert_protocol_below("GMS", Box::new(FlagRecorder(seen_reply_flags.clone()))).await.unwrap();
+        let recorder = ProtocolClass::instance("FLAG_RECORDER", Arc::new(FlagRecorder(seen_reply_flags.clone())));
+        a.inner.channel.stack().insert(recorder, Position::Below, "GMS").await.unwrap();
 
         let a = Arc::new(a);
         let a_task = tokio::spawn({
