@@ -241,7 +241,8 @@ impl Cache {
         Ok(self.get(key).await?.is_some())
     }
 
-    /// `size()`: local for REPL.
+    /// `size()` of this node's entries. In a replicated cache that is the cache's size; in a distributed one it is the
+    /// size of this node's share (Java's `size()` asks every node, which is not ported).
     pub fn size(&self) -> usize {
         self.engine.size()
     }

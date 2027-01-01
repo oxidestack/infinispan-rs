@@ -1481,7 +1481,8 @@ impl CacheEngine {
         self.container.remove(key).is_some()
     }
 
-    /// `size()`: local for a REPL cache (`CallInterceptor.java:625-644`).
+    /// `size()` of this node's entries: the cache's size for a REPL cache (`CallInterceptor.java:625-644`), this node's
+    /// share for a `DIST_SYNC` one (the cluster-wide count is not ported).
     pub fn size(&self) -> usize {
         self.container.len()
     }
