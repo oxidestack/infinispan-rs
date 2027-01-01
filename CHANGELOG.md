@@ -19,6 +19,15 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
 
 - A checkout built by path needs jgroups' `v5.3` branch (`0.2.x`) as `../jgroups-rs`, and `0.1` and `0.2` nodes do not
   share a cluster: see [upgrading](docs/guide/upgrading.md).
+- `BiFunctionMapper.function` is a `ShippedFunction` (the Java lambda or an object of the application's schema), and
+  `CacheConfig` has a `schema` field.
+
+### Features
+
+- An application registers its ProtoStream types and shipped operations by type id in a `marshall::schema::Schema`.
+  Its bi-functions are sent by `compute` and run on every owner, its messages with a `hashCode` are usable as keys, and
+  those with an `equals` compare in conditional writes. `protostream::persistence` has the `persistence.core.proto`
+  types that go with an entry.
 
 ### Bug fixes
 

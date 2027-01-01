@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use super::write_pipeline::{CacheEngine, CacheError, EntryListener, Outcome};
 use crate::ch::address::Address;
-use crate::commands::compute_function::{BiFunctionMapper, CacheLambda};
+use crate::commands::compute_function::{BiFunctionMapper, ShippedFunction};
 use crate::commands::metadata::{Expiry, Metadata};
 use crate::commands::object::CacheObject;
 use crate::commands::write::*;
@@ -139,8 +139,8 @@ impl Cache {
         Ok(if o.value.is_null() { None } else { Some(o.value) })
     }
 
-    /// `compute(key, lambda)`: the new value (`None` when the lambda removed or never created it).
-    pub async fn compute(&self, key: &CacheObject, function: CacheLambda) -> Result<Option<CacheObject>, CacheError> {
+    /// `compute(key, function)`: the new value (`None` when the function removed or never created it).
+    pub async fn compute(&self, key: &CacheObject, function: impl Into<ShippedFunction>) -> Result<Option<CacheObject>, CacheError> {
         let o = self
             .run(WriteCommand::Compute(Compute {
                 key: key.clone(),

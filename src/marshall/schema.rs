@@ -1,0 +1,256 @@
+//! An application's schema: the ProtoStream types it puts in a cache and the operations it ships to other nodes,
+//! each under its type id. It is what `SerializationContextInitializer`s register in the user
+//! `SerializationContext` (`marshall/protostream/impl/SerializationContextRegistryImpl.java`, core 15.0.19.Final),
+//! with the part Java takes from the classes themselves: `apply`, `test`, `accept`, `equals` and `hashCode`.
+//!
+//! A node reads a type only if it registered it, and answers any other with the text of Java's
+//! `SerializationContext`. Each registration is a [`Message`] codec:
+//!
+//! ```
+//! use infinispan::commands::object::{CacheObject, UserValue};
+//! use infinispan::marshall::schema::{BiFunction, Schema};
+//! use infinispan::marshall::Result;
+//! use infinispan::protostream::{self, Message, TagReader, TagWriter, TypeRef};
+//!
+//! struct Put(String);
+//!
+//! impl Message for Put {
+//!     const TYPE: TypeRef<'static> = TypeRef::Id(100_000);
+//!     fn encode(&self, w: &mut TagWriter) -> protostream::Result<()> {
+//!         w.write_string(1, &self.0);
+//!         Ok(())
+//!     }
+//!     fn decode(r: &mut TagReader<'_>) -> protostream::Result<Self> {
+//!         let mut name = String::new();
+//!         loop {
+//!             match r.read_tag()? {
+//!                 0 => return Ok(Put(name)),
+//!                 10 => name = r.read_string()?.into_owned(),
+//!                 tag => _ = r.skip_field(tag)?,
+//!             }
+//!         }
+//!     }
+//! }
+//!
+//! impl BiFunction for Put {
+//!     fn apply(&self, _key: &CacheObject, _value: Option<&CacheObject>) -> Result<Option<CacheObject>> {
+//!         Ok(Some(CacheObject::string(&self.0)))
+//!     }
+//! }
+//!
+//! let mut schema = Schema::default();
+//! schema.bi_function::<Put>().unwrap();
+//! let wire = UserValue::of(&Put("v".into())).unwrap();
+//! let function = schema.read_bi_function(&wire).unwrap();
+//! assert_eq!(function.apply(&CacheObject::Null, None).unwrap(), Some(CacheObject::string("v")));
+//! ```
+
+use std::collections::HashMap;
+use std::fmt;
+
+use super::error::{Error, Result};
+use crate::commands::object::{CacheObject, UserValue};
+use crate::protostream::wrapped::{TypeRef, Value};
+use crate::protostream::{self, Message};
+
+/// `java.util.function.Function` of an application, such as a mapper.
+pub trait Function: Send + Sync {
+    /// `apply(value)`.
+    fn apply(&self, value: &CacheObject) -> Result<CacheObject>;
+}
+
+/// `java.util.function.BiFunction` of an application, what `compute` ships to the owners.
+pub trait BiFunction: Send + Sync {
+    /// `apply(key, value)`: the new value, or `None` to remove the entry.
+    fn apply(&self, key: &CacheObject, value: Option<&CacheObject>) -> Result<Option<CacheObject>>;
+}
+
+/// `java.util.function.Predicate` of an application.
+pub trait Predicate: Send + Sync {
+    /// `test(value)`.
+    fn test(&self, value: &CacheObject) -> Result<bool>;
+}
+
+/// `java.util.function.Consumer` of an application.
+pub trait Consumer: Send + Sync {
+    /// `accept(value)`.
+    fn accept(&self, value: &CacheObject) -> Result<()>;
+}
+
+type Read<T> = fn(&[u8]) -> Result<Box<T>>;
+type Equals = fn(&[u8], &[u8]) -> bool;
+type HashCode = fn(&[u8]) -> Result<i32>;
+
+#[derive(Clone, Copy, Default)]
+struct Registration {
+    function: Option<Read<dyn Function>>,
+    bi_function: Option<Read<dyn BiFunction>>,
+    predicate: Option<Read<dyn Predicate>>,
+    consumer: Option<Read<dyn Consumer>>,
+    equals: Option<Equals>,
+    hash_code: Option<HashCode>,
+}
+
+fn invalid(e: protostream::Error) -> Error {
+    Error::Malformed(e.to_string())
+}
+
+fn body_of<M: Message>(body: &[u8]) -> Result<M> {
+    M::from_bytes(body).map_err(invalid)
+}
+
+/// `SerializationContext`'s refusal of an unregistered type id, or of an unregistered type name.
+fn unknown(ty: &TypeRef<'_>) -> Error {
+    Error::UnknownType(match ty {
+        TypeRef::Id(id) => format!("Unknown type id : {id}"),
+        TypeRef::Name(name) => format!("No marshaller registered for Protobuf type {name}"),
+    })
+}
+
+/// The type and body of the message `value` holds.
+fn open(value: &[u8]) -> Result<(TypeRef<'_>, std::borrow::Cow<'_, [u8]>)> {
+    match Value::from_bytes(value).map_err(invalid)? {
+        Value::Message { ty, body } => Ok((ty, body)),
+        other => Err(Error::Malformed(format!("not a message: {other:?}"))),
+    }
+}
+
+impl UserValue {
+    /// The user object `message`, as a ProtoStream user marshaller writes it.
+    pub fn of<M: Message>(message: &M) -> protostream::Result<Self> {
+        Ok(Self::new(message.to_value()?.to_bytes()))
+    }
+
+    /// The message this object is, if it is an `M`.
+    pub fn message<M: Message>(&self) -> Result<M> {
+        let (ty, body) = open(self.bytes())?;
+        if ty != M::TYPE {
+            return Err(Error::Malformed(format!("the message is of type {ty:?}, not {:?}", M::TYPE)));
+        }
+        body_of(&body)
+    }
+}
+
+/// The registry of an application's types and operations. Fill it before the caches start and share it in
+/// [`CacheConfig::schema`](crate::cache::write_pipeline::CacheConfig::schema).
+#[derive(Clone, Default)]
+pub struct Schema {
+    types: HashMap<TypeRef<'static>, Registration>,
+}
+
+impl fmt::Debug for Schema {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_set().entries(self.types.keys()).finish()
+    }
+}
+
+impl Schema {
+    fn add<M: Message>(&mut self, registration: Registration) -> Result<()> {
+        if self.types.contains_key(&M::TYPE) {
+            return Err(Error::Malformed(format!("type {:?} is registered twice", M::TYPE)));
+        }
+        self.types.insert(M::TYPE, registration);
+        Ok(())
+    }
+
+    /// A message whose class keeps `Object`'s `equals`: only the very same instance is equal to it.
+    pub fn message<M: Message>(&mut self) -> Result<()> {
+        self.add::<M>(Registration::default())
+    }
+
+    /// A message whose class has an `equals`, which conditional writes compare values with.
+    pub fn comparable<M: Message + PartialEq>(&mut self) -> Result<()> {
+        self.add::<M>(Registration { equals: Some(equals::<M>), ..Registration::default() })
+    }
+
+    /// A message used as a key: `hash_code` is its Java class's `hashCode`, which decides the segment.
+    pub fn key<M: Message + PartialEq + JavaHashCode>(&mut self) -> Result<()> {
+        self.add::<M>(Registration {
+            equals: Some(equals::<M>),
+            hash_code: Some(|body| Ok(body_of::<M>(body)?.java_hash_code())),
+            ..Registration::default()
+        })
+    }
+
+    /// A shipped [`Function`].
+    pub fn function<F: Message + Function + 'static>(&mut self) -> Result<()> {
+        self.add::<F>(Registration { function: Some(|body| Ok(Box::new(body_of::<F>(body)?))), ..Registration::default() })
+    }
+
+    /// A shipped [`BiFunction`].
+    pub fn bi_function<F: Message + BiFunction + 'static>(&mut self) -> Result<()> {
+        self.add::<F>(Registration { bi_function: Some(|body| Ok(Box::new(body_of::<F>(body)?))), ..Registration::default() })
+    }
+
+    /// A shipped [`Predicate`].
+    pub fn predicate<P: Message + Predicate + 'static>(&mut self) -> Result<()> {
+        self.add::<P>(Registration { predicate: Some(|body| Ok(Box::new(body_of::<P>(body)?))), ..Registration::default() })
+    }
+
+    /// A shipped [`Consumer`].
+    pub fn consumer<C: Message + Consumer + 'static>(&mut self) -> Result<()> {
+        self.add::<C>(Registration { consumer: Some(|body| Ok(Box::new(body_of::<C>(body)?))), ..Registration::default() })
+    }
+
+    /// The registration of the message `value` holds, with its body.
+    fn resolve<'a>(&self, value: &'a UserValue) -> Result<(Registration, std::borrow::Cow<'a, [u8]>)> {
+        let (ty, body) = open(value.bytes())?;
+        match self.types.get(&ty) {
+            Some(r) => Ok((*r, body)),
+            None => Err(unknown(&ty)),
+        }
+    }
+
+    fn read<T: ?Sized>(&self, value: &UserValue, role: fn(Registration) -> Option<Read<T>>, what: &str) -> Result<Box<T>> {
+        let (registration, body) = self.resolve(value)?;
+        let read = role(registration).ok_or_else(|| Error::Malformed(format!("the type is not a {what}")))?;
+        read(&body)
+    }
+
+    /// The function `value` is.
+    pub fn read_function(&self, value: &UserValue) -> Result<Box<dyn Function>> {
+        self.read(value, |r| r.function, "Function")
+    }
+
+    /// The bi-function `value` is.
+    pub fn read_bi_function(&self, value: &UserValue) -> Result<Box<dyn BiFunction>> {
+        self.read(value, |r| r.bi_function, "BiFunction")
+    }
+
+    /// The predicate `value` is.
+    pub fn read_predicate(&self, value: &UserValue) -> Result<Box<dyn Predicate>> {
+        self.read(value, |r| r.predicate, "Predicate")
+    }
+
+    /// The consumer `value` is.
+    pub fn read_consumer(&self, value: &UserValue) -> Result<Box<dyn Consumer>> {
+        self.read(value, |r| r.consumer, "Consumer")
+    }
+
+    /// The Java `hashCode` of the key `value`.
+    pub fn java_hash_code(&self, value: &UserValue) -> Result<i32> {
+        let (registration, body) = self.resolve(value)?;
+        let hash_code = registration.hash_code.ok_or_else(|| Error::Malformed("the type is not registered as a key".into()))?;
+        hash_code(&body)
+    }
+
+    /// `equals` of two distinct instances of registered messages; `None` when `a` is not one with an `equals`.
+    pub fn equals(&self, a: &UserValue, b: &UserValue) -> Option<bool> {
+        if self.types.is_empty() {
+            return None;
+        }
+        let (ty, a) = open(a.bytes()).ok()?;
+        let equals = self.types.get(&ty)?.equals?;
+        Some(matches!(open(b.bytes()), Ok((other, b)) if other == ty && equals(&a, &b)))
+    }
+}
+
+/// `Object.hashCode()` of a key's Java class.
+pub trait JavaHashCode {
+    /// The value Java computes, from the same fields.
+    fn java_hash_code(&self) -> i32;
+}
+
+fn equals<M: Message + PartialEq>(a: &[u8], b: &[u8]) -> bool {
+    matches!((body_of::<M>(a), body_of::<M>(b)), (Ok(a), Ok(b)) if a == b)
+}

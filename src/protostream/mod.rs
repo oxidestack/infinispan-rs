@@ -23,6 +23,7 @@
 //! assert_eq!(Value::from_bytes(&bytes).unwrap(), Value::Int32(5));
 //! ```
 
+pub mod persistence;
 pub mod tag;
 pub mod types;
 pub mod unknown;

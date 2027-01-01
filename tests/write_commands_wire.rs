@@ -7,7 +7,7 @@ mod common;
 
 use common::*;
 use infinispan::cache::versioned::VersionedWrapper;
-use infinispan::commands::compute_function::{BiFunctionMapper, CacheLambda, PUT_LAMBDA_NAME};
+use infinispan::commands::compute_function::{BiFunctionMapper, CacheLambda, PUT_LAMBDA_NAME, ShippedFunction};
 use infinispan::commands::metadata::{Expiry, Metadata, NumericVersion};
 use infinispan::commands::object::{CacheObject, InternalCacheValue};
 use infinispan::commands::rpc::{CacheRpcCommand, CacheRpcPayload, ClusteredGet};
@@ -32,6 +32,13 @@ fn single(name: &str) -> WriteCommand {
 
 fn vw(value: &str, version: i64) -> CacheObject {
     CacheObject::User(VersionedWrapper::encode_object(&CacheObject::string(value), version).unwrap())
+}
+
+fn lambda(f: &ShippedFunction) -> &CacheLambda {
+    match f {
+        ShippedFunction::Lambda(l) => l,
+        other => panic!("{other:?}"),
+    }
 }
 
 fn s(v: &str) -> CacheObject {
@@ -103,8 +110,8 @@ fn compute_command_with_the_mockserver_lambda_matches_java() {
     let WriteCommand::Compute(c) = &java else { panic!() };
     assert_eq!(c.key, s("kc"));
     assert!(!c.compute_if_present);
-    assert_eq!(c.function.function.impl_method_name, PUT_LAMBDA_NAME);
-    assert_eq!(c.function.function.captured_args, vec![s("first")]);
+    assert_eq!(lambda(&c.function.function).impl_method_name, PUT_LAMBDA_NAME);
+    assert_eq!(lambda(&c.function.function).captured_args, vec![s("first")]);
     assert!(c.function.key_conversion.is_key);
     assert!(!c.function.value_conversion.is_key);
     let mine = WriteCommand::Compute(Compute {
@@ -123,7 +130,7 @@ fn compute_command_with_the_mockserver_lambda_matches_java() {
 #[test]
 fn the_compute_lambda_runs_its_rust_equivalent() {
     let WriteCommand::Compute(c) = single("compute:store-put-existing") else { panic!() };
-    let lambda = &c.function.function;
+    let lambda = lambda(&c.function.function);
     // no existing entry: version 1
     let first = lambda.apply(None).unwrap().unwrap();
     let CacheObject::User(u) = &first else { panic!() };
