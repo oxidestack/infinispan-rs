@@ -187,22 +187,28 @@ impl Cache {
 
     /// `compute(key, function)`: the new value (`None` when the function removed or never created it).
     pub async fn compute(&self, key: &CacheObject, function: UserValue) -> Result<Option<CacheObject>, CacheError> {
-        self.compute_command(key, function, false).await
+        self.compute_command(key, function, false, Metadata::DEFAULT).await
     }
 
     /// `computeIfPresent(key, function)`: [`Self::compute`] of a key that has a value; `None` otherwise.
     pub async fn compute_if_present(&self, key: &CacheObject, function: UserValue) -> Result<Option<CacheObject>, CacheError> {
-        self.compute_command(key, function, true).await
+        self.compute_command(key, function, true, Metadata::DEFAULT).await
     }
 
-    async fn compute_command(&self, key: &CacheObject, function: UserValue, compute_if_present: bool) -> Result<Option<CacheObject>, CacheError> {
+    /// `computeIfPresent(key, function, lifespan, unit, maxIdle, unit)`: the value the function returns, the one it
+    /// was given included, is stored with the expiration in `metadata`.
+    pub async fn compute_if_present_with_metadata(&self, key: &CacheObject, function: UserValue, metadata: Metadata) -> Result<Option<CacheObject>, CacheError> {
+        self.compute_command(key, function, true, metadata).await
+    }
+
+    async fn compute_command(&self, key: &CacheObject, function: UserValue, compute_if_present: bool, metadata: Metadata) -> Result<Option<CacheObject>, CacheError> {
         let o = self
             .run(WriteCommand::Compute(Compute { internal_metadata: None,
                 key: key.clone(),
                 compute_if_present,
                 function: BiFunctionMapper::for_default_cache(function),
                 segment: self.engine.segment_of(key)?,
-                metadata: Some(Metadata::DEFAULT),
+                metadata: Some(metadata),
                 invocation_id: self.id(),
                 flags: self.flags,
                 topology_id: -1,

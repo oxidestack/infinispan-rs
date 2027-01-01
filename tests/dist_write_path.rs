@@ -11,6 +11,7 @@ use infinispan::cache::write_pipeline::CacheEngine;
 use infinispan::cache::testing::{Intercepted, ReplCluster, RpcInterceptor};
 use infinispan::ch::address::Address;
 use infinispan::ch::key_partitioner::Grouper;
+use infinispan::commands::metadata::{Expiry, Metadata};
 use infinispan::commands::object::{CacheObject, UserValue};
 use infinispan::commands::rpc::{CacheRpcCommand, CacheRpcPayload, ClusteredGet};
 use infinispan::commands::triangle::{AckResult, BackupOperation};
@@ -682,6 +683,53 @@ async fn two_members_that_put_all_the_same_keys_fail_by_the_lock_timeout() {
     for key in &keys {
         for node in 0..2 {
             assert_eq!(c.cache(node, CACHE).engine().local_get(&s(key)), Some(s("after")), "node {node} {key}");
+        }
+    }
+}
+
+/// A function that returns the value it was given, which only gives the entry a new expiration.
+struct Same;
+
+impl Message for Same {
+    const TYPE: TypeRef<'static> = TypeRef::Id(100_004);
+    fn encode(&self, _w: &mut TagWriter) -> protostream::Result<()> {
+        Ok(())
+    }
+    fn decode(_r: &mut TagReader<'_>) -> protostream::Result<Self> {
+        Ok(Same)
+    }
+}
+
+impl BiFunction for Same {
+    fn apply(&self, _key: &CacheObject, value: Option<&CacheObject>) -> infinispan::marshall::Result<Option<CacheObject>> {
+        Ok(value.cloned())
+    }
+}
+
+/// `computeIfPresent(key, function, lifespan, unit, maxIdle, unit)` from every node: each owner expires the entry when
+/// the new lifespan says.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_compute_if_present_gives_the_entry_its_new_lifespan() {
+    let mut schema = Schema::default();
+    schema.bi_function::<Same>().unwrap();
+    let schema = Arc::new(schema);
+    let c = ReplCluster::start_with(3, &[CACHE], move |c| c.distributed(2).with_schema(schema.clone())).await;
+    let time = Arc::new(ControlledTimeService::new());
+    for node in 0..3 {
+        c.set_time_service(node, time.clone());
+    }
+    let metadata = Metadata { expiry: Expiry::Expirable { lifespan: 60_000, max_idle: -1 }, version: None };
+    for origin in 0..3 {
+        let key = s(&key_owned_by(&c, 0, 1, origin));
+        let cache = c.cache(origin, CACHE);
+        cache.put(&key, &s("v")).await.unwrap();
+        let function = UserValue::of(&Same).unwrap();
+        assert_eq!(cache.compute_if_present_with_metadata(&key, function, metadata).await.unwrap(), Some(s("v")));
+        time.advance(59_000);
+        assert_eq!(cache.get(&key).await.unwrap(), Some(s("v")), "originator {origin}");
+        time.advance(2_000);
+        for node in 0..3 {
+            assert_eq!(c.cache(node, CACHE).engine().local_get(&key), None, "originator {origin}, node {node}");
         }
     }
 }

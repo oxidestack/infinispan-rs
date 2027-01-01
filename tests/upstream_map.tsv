@@ -598,3 +598,4 @@ dist_state_transfer_test::test_put_map_during_state_transfer_with_populated_cach
 dist_state_transfer_test::test_for_failure	adapted	StateTransferLargeObjectTest#testForFailure	strings as the large values
 groups_ch_functional_test::test_grouper	adapted	GroupsChFunctionalTest#testGrouper	compares segments, and holders with the group owners, where upstream compares owner arrays
 groups_ch_functional_test::test_rehash	adapted	GroupsChFunctionalTest#testRehash	the groups by a grouper where upstream takes @Group
+dist_write_path::a_compute_if_present_gives_the_entry_its_new_lifespan	own	-	-
