@@ -543,6 +543,8 @@ triangle_order_manager_test::test_sequence	ported	TriangleOrderManagerTest#testS
 triangle_order_manager_test::test_sequence_with_topology_change	ported	TriangleOrderManagerTest#testSequenceWithTopologyChange	-
 triangle_order_manager_test::test_deliver_order	ported	TriangleOrderManagerTest#testDeliverOrder	-
 triangle_order_manager_test::test_unblock_old_topology	ported	TriangleOrderManagerTest#testUnblockOldTopology	-
+dist_write_path::a_backup_that_fails_a_write_fails_it_on_the_originator	own	-	-
+dist_write_path::a_node_that_does_not_read_a_segment_answers_unsure	own	-	-
 dist_write_path::the_originator_decides_which_commands_travel	own	-	-
 dist_write_path::a_write_waits_for_its_backups_ack	own	-	-
 dist_write_path::a_backup_applies_a_segments_writes_in_the_primarys_order	own	-	-

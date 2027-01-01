@@ -2,17 +2,22 @@
 //! a backup applies them in, and what a member leaving in the middle of a write does.
 
 use std::borrow::Cow;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use infinispan::cache::write_pipeline::CacheEngine;
 use infinispan::cache::testing::{Intercepted, ReplCluster, RpcInterceptor};
 use infinispan::ch::address::Address;
 use infinispan::ch::key_partitioner::Grouper;
-use infinispan::commands::object::CacheObject;
-use infinispan::commands::rpc::{CacheRpcCommand, CacheRpcPayload};
+use infinispan::commands::object::{CacheObject, UserValue};
+use infinispan::commands::rpc::{CacheRpcCommand, CacheRpcPayload, ClusteredGet};
 use infinispan::commands::triangle::{AckResult, BackupOperation};
+use infinispan::marshall::schema::{BiFunction, Schema};
+use infinispan::protostream::{self, Message, TagReader, TagWriter, TypeRef};
+use infinispan::topology::messages::Response;
 use infinispan::topology::support::BoxFuture;
+use infinispan::topology::wire::ObjectInput;
 use tokio::sync::Semaphore;
 
 mod common_dist_cache;
@@ -267,6 +272,70 @@ async fn a_node_with_no_capacity_owns_nothing_and_reads_and_writes_everything() 
         assert_eq!(c.cache(zero, CACHE).engine().local_get(&key), None);
     }
     assert_eq!((c.cache(0, CACHE).size(), c.cache(1, CACHE).size()), (50, 50));
+}
+
+/// How often [`FailsOnBackup`] has run since a test reset it.
+static APPLIED: AtomicUsize = AtomicUsize::new(0);
+
+/// A function that works where it runs first, the primary owner, and throws on the next node.
+struct FailsOnBackup;
+
+impl Message for FailsOnBackup {
+    const TYPE: TypeRef<'static> = TypeRef::Id(100_003);
+
+    fn encode(&self, _w: &mut TagWriter) -> protostream::Result<()> {
+        Ok(())
+    }
+
+    fn decode(r: &mut TagReader<'_>) -> protostream::Result<Self> {
+        loop {
+            match r.read_tag()? {
+                0 => return Ok(FailsOnBackup),
+                tag => _ = r.skip_field(tag)?,
+            }
+        }
+    }
+}
+
+impl BiFunction for FailsOnBackup {
+    fn apply(&self, _key: &CacheObject, _value: Option<&CacheObject>) -> infinispan::marshall::Result<Option<CacheObject>> {
+        match APPLIED.fetch_add(1, Ordering::SeqCst) {
+            0 => Ok(Some(s("v"))),
+            _ => Err(infinispan::marshall::Error::Malformed("the backup cannot".into())),
+        }
+    }
+}
+
+/// `ExceptionAckCommand`: a backup's failure reaches the originator, which fails the write at once, wherever it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_that_fails_a_write_fails_it_on_the_originator() {
+    let mut schema = Schema::default();
+    schema.bi_function::<FailsOnBackup>().unwrap();
+    let schema = Arc::new(schema);
+    let c = ReplCluster::start_with(3, &[CACHE], move |c| c.distributed(2).with_schema(schema.clone())).await;
+    for origin in 0..3 {
+        let key = s(&key_owned_by(&c, 0, 1, origin));
+        APPLIED.store(0, Ordering::SeqCst);
+        let cache = c.cache(origin, CACHE);
+        let write = cache.compute(&key, UserValue::of(&FailsOnBackup).unwrap());
+        let error = tokio::time::timeout(Duration::from_secs(5), write).await.expect("no wait for the ack timeout").expect_err("the backup failed");
+        assert!(error.to_string().contains("the backup cannot"), "originator {origin}: {error}");
+        assert_eq!(c.cache(1, CACHE).engine().local_get(&key), None);
+    }
+}
+
+/// `BaseDistributionInterceptor.visitGetCommand`: a node that does not read the key's segment does not answer "no
+/// value", it answers that it cannot tell.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_does_not_read_a_segment_answers_unsure() {
+    let c = cluster().await;
+    let key = s(&key_owned_by(&c, 0, 1, 0));
+    c.cache(0, CACHE).put(&key, &s("v")).await.unwrap();
+    let engine: Arc<CacheEngine> = c.cache(2, CACHE).engine().clone();
+    let get = ClusteredGet { key: key.clone(), segment: Some(engine.segment_of(&key).unwrap()), flags: 0, is_write: false, topology_id: engine.topology_id().unwrap() };
+    let request = CacheRpcCommand { cache_name: CACHE.into(), payload: CacheRpcPayload::ClusteredGet(get) }.to_bytes();
+    let answer = engine.handle_rpc(&request).await.unwrap().expect("a response");
+    assert_eq!(ObjectInput::new(&answer).read_response().unwrap(), Response::Unsure);
 }
 
 /// `GroupingPartitioner`: with groups enabled, a key is where its group is.
