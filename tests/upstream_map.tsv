@@ -426,6 +426,7 @@ protostream_protobuf_util_test::test_message_wrapping	adapted	ProtobufUtilTest#t
 protostream_protobuf_util_test::test_array_of_enum	adapted	ProtobufUtilTest#testArrayOfEnum	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector
 protostream_full_buffer_read_test::test_full_array_marshaller	adapted	FullBufferReadTest#testFullArrayMarshaller	the body of the wrapped message stands for fullBufferArray()
 protostream_serialization_context_impl_test::test_marshaller_provider	adapted	SerializationContextImplTest#testMarshallerProvider	no marshaller provider: the codec is named by the caller; bytes held to the recorded vector
+protostream_serialization_context_impl_test::test_duplicate_type_id	adapted	SerializationContextImplTest#testDuplicateTypeIdInSameFile,SerializationContextImplTest#testDuplicateTypeIdInDifferentFiles	Rust codecs in a schema stand for the .proto messages, so there are no files; the refusal names the id alone
 protostream_generic_object_test::test_marshaller_provider_dynamic_types	adapted	GenericObjectTest#testMarshallerProviderDynamicTypes	no marshaller provider or descriptor: the test lists the fields of each type name
 protostream_top_level_array_test::test_custom_int_array_marshalling	adapted	TopLevelArrayTest#testCustomIntArrayMarshalling	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector
 protostream_top_level_array_test::test_custom_message_array_marshalling	adapted	TopLevelArrayTest#testCustomMessageArrayMarshalling	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector
@@ -434,6 +435,7 @@ protostream_generated_marshaller_test::test_maps	adapted	GeneratedMarshallerTest
 protostream_generated_marshaller_test::test_map_of_long	adapted	GeneratedMarshallerTest#testMapOfLong	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector
 protostream_generated_marshaller_test::proto2_null_fields	adapted	GeneratedMarshallerTest#proto2NullFields	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector
 protostream_generated_marshaller_test::proto3_allow_null_fields	adapted	GeneratedMarshallerTest#proto3AllowNullFields	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector
+protostream_generated_marshaller_test::test_register_twice	adapted	GeneratedMarshallerTest#testRegisterTwice	a type of the application schema registered again
 protostream_marshaller_test::basic_types_are_marshallable	adapted	commons/marshall/ProtoStreamMarshallerTest#testBasicTypesAreMarshallable,ProtostreamUserMarshallerTest#testPrimitivesAreMarshallable	the wrapped values themselves, no marshaller object or running manager
 protostream_marshaller_test::an_unregistered_object_is_refused	adapted	ProtostreamUserMarshallerTest#testMarshallingException	a type without a codec does not compile; the refusal is of an unregistered one, on reading
 protostream_marshaller_test::registered_objects_are_marshalled_and_put	adapted	ProtostreamUserMarshallerTest#testProtostreamMarshallerLoaded	one schema in the cache configuration for the two initializers; the delegate marshaller class is not asserted
@@ -443,7 +445,7 @@ user_schema::a_write_and_a_compute_of_the_schema_match_java	own	-	-
 user_schema::a_shipped_function_leaves_the_value_java_leaves	own	-	-
 user_schema::a_shipped_predicate_runs_on_the_receiving_side	own	-	-
 user_schema::an_unregistered_type_is_refused_as_java_refuses_it	own	-	-
-user_schema::a_type_id_is_registered_once	own	-	-
+user_schema::a_type_keeps_every_role_it_is_registered_in	own	-	-
 user_schema::functions_and_consumers_are_registered_by_type	own	-	-
 user_schema::persistence_types_match_java	own	-	-
 user_schema::hostile_user_objects_are_errors	own	-	-

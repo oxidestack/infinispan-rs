@@ -45,6 +45,7 @@
 //! assert_eq!(function.apply(&CacheObject::Null, None).unwrap(), Some(CacheObject::string("v")));
 //! ```
 
+use std::any::TypeId;
 use std::collections::HashMap;
 use std::fmt;
 
@@ -83,6 +84,8 @@ type HashCode = fn(&[u8]) -> Result<i32>;
 
 #[derive(Clone, Copy, Default)]
 struct Registration {
+    /// The codec's Rust type, which a type id belongs to.
+    class: Option<TypeId>,
     function: Option<Read<dyn Function>>,
     bi_function: Option<Read<dyn BiFunction>>,
     predicate: Option<Read<dyn Predicate>>,
@@ -145,26 +148,37 @@ impl fmt::Debug for Schema {
 }
 
 impl Schema {
-    fn add<M: Message>(&mut self, registration: Registration) -> Result<()> {
-        if self.types.contains_key(&M::TYPE) {
-            return Err(Error::Malformed(format!("type {:?} is registered twice", M::TYPE)));
+    /// Registering a type again adds the roles, as its Java class has all its interfaces at once
+    /// (`registerMarshaller` replaces the same class's marshaller); another type may not take its type id.
+    fn add<M: Message + 'static>(&mut self, mut registration: Registration) -> Result<()> {
+        registration.class = Some(TypeId::of::<M>());
+        if let Some(old) = self.types.get(&M::TYPE) {
+            if old.class != registration.class {
+                return Err(Error::Malformed(format!("type {:?} is already used by another codec", M::TYPE)));
+            }
+            registration.function = registration.function.or(old.function);
+            registration.bi_function = registration.bi_function.or(old.bi_function);
+            registration.predicate = registration.predicate.or(old.predicate);
+            registration.consumer = registration.consumer.or(old.consumer);
+            registration.equals = registration.equals.or(old.equals);
+            registration.hash_code = registration.hash_code.or(old.hash_code);
         }
         self.types.insert(M::TYPE, registration);
         Ok(())
     }
 
     /// A message whose class keeps `Object`'s `equals`: only the very same instance is equal to it.
-    pub fn message<M: Message>(&mut self) -> Result<()> {
+    pub fn message<M: Message + 'static>(&mut self) -> Result<()> {
         self.add::<M>(Registration::default())
     }
 
     /// A message whose class has an `equals`, which conditional writes compare values with.
-    pub fn comparable<M: Message + PartialEq>(&mut self) -> Result<()> {
+    pub fn comparable<M: Message + PartialEq + 'static>(&mut self) -> Result<()> {
         self.add::<M>(Registration { equals: Some(equals::<M>), ..Registration::default() })
     }
 
     /// A message used as a key: `hash_code` is its Java class's `hashCode`, which decides the segment.
-    pub fn key<M: Message + PartialEq + JavaHashCode>(&mut self) -> Result<()> {
+    pub fn key<M: Message + PartialEq + JavaHashCode + 'static>(&mut self) -> Result<()> {
         self.add::<M>(Registration {
             equals: Some(equals::<M>),
             hash_code: Some(|body| Ok(body_of::<M>(body)?.java_hash_code())),

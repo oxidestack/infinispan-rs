@@ -1484,12 +1484,9 @@ needs the sources: `git submodule update --init`.
 | `UnknownFieldSetImplTest#testSerializationRoundtrip` | Java serialization of the set, which no message carries: Keycloak marshals its values with ProtoStream |
 | `FullBufferReadTest#testFullArrayInputStreamMarshaller` | fullBufferInputStream(): a codec is handed its body as a byte slice |
 | `FullBufferReadTest#illegalStateExceptionOnMixingReadWithFullBuffer` | the misuse of fullBufferArray(), which TagReader does not have |
-| `SerializationContextImplTest#testRegisterImproperMarshaller1` | the marshaller registry checks a marshaller against its descriptor; the port has neither |
-| `SerializationContextImplTest#testRegisterImproperMarshaller2` | the marshaller registry checks a marshaller against its descriptor; the port has neither |
-| `SerializationContextImplTest#testDuplicateTypeIdInDifferentFiles` | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
-| `SerializationContextImplTest#testDuplicateTypeIdInSameFile` | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
+| `SerializationContextImplTest#testRegisterImproperMarshaller1` | the registry checks a marshaller against its descriptor; the port reads no descriptor |
+| `SerializationContextImplTest#testRegisterImproperMarshaller2` | the registry checks a marshaller against its descriptor; the port reads no descriptor |
 | `GeneratedMarshallerTest#testGenericMessage` | a check the annotation processor generates into a marshaller; codecs are written in Rust |
-| `GeneratedMarshallerTest#testRegisterTwice` | the schema and marshaller registry, which the port does not have |
 | `GeneratedMarshallerTest#proto3NoNullFields` | the defaults generated code puts in place of an absent field; a hand-written codec chooses them itself |
 | `GeneratedMarshallerTest#testMapOfStringToJson` | JSON transcoding |
 | `GeneratedMarshallerTest#testMapOfUUIDToJson` | JSON transcoding |
