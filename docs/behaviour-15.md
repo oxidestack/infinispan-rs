@@ -60,3 +60,9 @@ delaying the state response, and asserts the same. The other changes to ported c
 `make cluster` (`upstream-tools/cluster/cluster.py`, CI job `cluster`) runs one node of this crate and two
 Infinispan 15.0.19.Final nodes on a `REPL_SYNC` cache: writes of each are read on all, members of both kinds join,
 leave and are killed, coordinators included, and after every step all report one stable topology and hold every entry.
+
+## Where the port differs from Java
+
+| Java | Here | Why |
+|---|---|---|
+| `commands/write/RemoveCommand.shouldReplicate`: a removal that finds nothing on the primary owner is not sent to the backups, a retried one (and a retried `computeIfPresent`) neither | a retried one is sent (`cache::write_pipeline`, `apply_on_primary`) | the new primary owner of a retried removal may have applied the first attempt as a backup, and another owner may not: not sent, that owner keeps the removed entry. The frames are the ones any removal uses |

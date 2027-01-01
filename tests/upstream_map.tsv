@@ -460,3 +460,11 @@ user_schema::hostile_user_objects_are_errors	own	-	-
 user_schema::compute_ships_the_function_to_every_owner_and_message_keys_have_a_segment	own	-	-
 user_schema::private_metadata_of_commands_state_and_values_is_read_and_written_as_java_writes_it	own	-	-
 user_schema::a_request_with_an_unregistered_value_is_answered_as_java_answers_it	own	-	-
+state_transfer_remove_race::a_remove_while_a_member_joins_stays_removed	own	-	-
+state_transfer_remove_race::a_conditional_remove_while_a_member_joins_stays_removed	own	-	-
+state_transfer_remove_race::a_compute_that_removes_while_a_member_joins_stays_removed	own	-	-
+state_transfer_remove_race::a_compute_if_present_that_removes_while_a_member_joins_stays_removed	own	-	-
+state_transfer_remove_race::a_compute_while_a_member_joins_computes_from_the_value_the_others_hold	own	-	-
+state_transfer_remove_race::an_expiration_while_a_member_joins_stays_removed	own	-	-
+state_transfer_remove_race::state_applied_between_a_remove_and_its_commit_does_not_bring_the_entry_back	own	-	-
+state_transfer_remove_race::a_retried_removal_reaches_every_owner	own	-	-
