@@ -31,6 +31,11 @@ concurrency:
 
 permissions: {}
 
+env:
+  # The jgroups commit CI builds against (its v5.3 branch). Moved in the commit that ports to a newer one;
+  # ci.yml, codeql.yml and release.yml carry the same value.
+  JGROUPS_REV: 6aa1dd2d40f8579602f1fdf52865f07d45e02137
+
 jobs:
   visibility:
     # A schedule's event has no `repository`, so it is asked of the API: `public` is `true` or `false`.
@@ -70,7 +75,7 @@ jobs:
           persist-credentials: false
       - if: ${{ matrix.language == 'rust' }}
         run: |
-          git clone --depth 1 --branch v5.3 https://github.com/oxidestack/jgroups.git ../jgroups-rs \
+          { git init -q ../jgroups-rs && git -C ../jgroups-rs fetch -q --depth 1 https://github.com/oxidestack/jgroups.git "$JGROUPS_REV" && git -C ../jgroups-rs checkout -q FETCH_HEAD; } \
             || echo "::warning::../jgroups-rs not cloned: the Rust is analysed without it"
           git clone --depth 1 https://github.com/oxidestack/caffeine-rs.git ../caffeine-rs \
             || echo "::warning::../caffeine-rs not cloned: the Rust is analysed without it"
