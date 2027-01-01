@@ -756,3 +756,60 @@ async fn a_put_if_absent_keeps_the_entry_for_its_lifespan() {
         }
     }
 }
+
+/// Kills the primary once it has applied a write that node `from` forwarded to it, before its answer is read.
+struct DiesAfterWriting {
+    c: Arc<ReplCluster>,
+    from: Address,
+    done: AtomicBool,
+}
+
+impl RpcInterceptor for DiesAfterWriting {
+    fn intercept(&self, _from: &Address, _to: &Address, _command: &CacheRpcCommand) -> BoxFuture<'static, Intercepted> {
+        Box::pin(async { Intercepted::Deliver })
+    }
+
+    fn after(&self, from: &Address, to: &Address, command: &CacheRpcCommand) -> BoxFuture<'static, ()> {
+        if *from == self.from && *to == self.c.address(0) && matches!(command.payload, CacheRpcPayload::Single(_)) && !self.done.swap(true, Ordering::SeqCst) {
+            self.c.kill_node(0);
+        }
+        Box::pin(async {})
+    }
+}
+
+/// A cluster whose key `k` holds `before`, and whose primary dies after it applied the next write of node 2.
+async fn primary_dies_after_writing(before: Option<&str>) -> (Arc<ReplCluster>, String) {
+    let c = cluster().await;
+    let key = key_owned_by(&c, 0, 1, 0);
+    if let Some(v) = before {
+        c.cache(2, CACHE).put(&s(&key), &s(v)).await.unwrap();
+    }
+    c.set_interceptor(Some(Arc::new(DiesAfterWriting { c: c.clone(), from: c.address(2), done: AtomicBool::new(false) })));
+    (c, key)
+}
+
+/// `ValueMatcher.matcherForRetry`: the retried write finds its own value on the new primary, which was a backup, and
+/// answers as the first attempt would have, where the command says enough to.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conditional_write_that_reached_the_primary_that_died_succeeds_on_retry() {
+    let (c, k) = primary_dies_after_writing(None).await;
+    assert_eq!(c.cache(2, CACHE).put_if_absent(&s(&k), &s("new")).await.unwrap(), None);
+    assert_eq!(c.cache(1, CACHE).get(&s(&k)).await.unwrap(), Some(s("new")));
+
+    let (c, k) = primary_dies_after_writing(Some("old")).await;
+    assert!(c.cache(2, CACHE).replace_if(&s(&k), &s("old"), &s("new")).await.unwrap());
+    assert_eq!(c.cache(1, CACHE).get(&s(&k)).await.unwrap(), Some(s("new")));
+
+    let (c, k) = primary_dies_after_writing(Some("old")).await;
+    assert!(c.cache(2, CACHE).remove_if(&s(&k), &s("old")).await.unwrap());
+    assert_eq!(c.cache(1, CACHE).get(&s(&k)).await.unwrap(), None);
+}
+
+/// An unconditional `replace` cannot know what the entry held before its first attempt: Java lets it answer the value
+/// it wrote (`ValueMatcher`'s class comment).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replace_that_reached_the_primary_that_died_answers_the_value_it_wrote() {
+    let (c, k) = primary_dies_after_writing(Some("old")).await;
+    assert_eq!(c.cache(2, CACHE).replace(&s(&k), &s("new")).await.unwrap(), Some(s("new")));
+    assert_eq!(c.cache(1, CACHE).get(&s(&k)).await.unwrap(), Some(s("new")));
+}

@@ -11,7 +11,6 @@ use infinispan::cache::testing::{Intercepted, ReplCluster, RpcInterceptor};
 use infinispan::ch::address::Address;
 use infinispan::commands::rpc::{CacheRpcCommand, CacheRpcPayload};
 use infinispan::topology::support::BoxFuture;
-use infinispan::topology::transport::RemoteError;
 use infinispan::cache::write_pipeline::CacheConfig;
 use infinispan::commands::object::{CacheObject, UserValue};
 use infinispan::commands::stream::{StreamCommand, StreamItem};
@@ -261,44 +260,4 @@ async fn a_next_dropped_while_it_waits_closes_the_iteration_it_asked() {
     assert_eq!(c.cache(1, CACHE).engine().open_publishers(), 1);
     assert!(tokio::time::timeout(Duration::from_millis(100), i.next()).await.is_err(), "the next batch is held");
     eventually("the iteration is closed", || c.cache(1, CACHE).engine().open_publishers() == 0).await;
-}
-
-/// The real transport answers a request to a member that has gone with an error of its own, not with a suspicion.
-struct Unreachable(Address);
-
-impl RpcInterceptor for Unreachable {
-    fn intercept(&self, _from: &Address, to: &Address, _command: &CacheRpcCommand) -> BoxFuture<'static, Intercepted> {
-        let gone = *to == self.0;
-        Box::pin(async move {
-            if gone { Intercepted::Fail(RemoteError::Other("connect timed out".into())) } else { Intercepted::Deliver }
-        })
-    }
-}
-
-/// A member has died and the others do not know yet: what is sent to it fails, and the view follows.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_member_that_cannot_be_reached_is_asked_again_after_the_view_without_it() {
-    let c = Arc::new(ReplCluster::start_with(3, &[CACHE], configure(2)).await);
-    fill(&c, 200).await;
-    let mut iterators: Vec<_> = (0..2).map(|n| (c.cache(n, CACHE).entry_stream().distributed_batch_size(1).iterator(), BTreeMap::new())).collect();
-    for (i, seen) in &mut iterators {
-        let item = i.next().await.unwrap().unwrap();
-        *seen.entry(key_of(&item)).or_default() += 1;
-    }
-    c.set_interceptor(Some(Arc::new(Unreachable(c.address(2)))));
-    let reading: Vec<_> = iterators
-        .into_iter()
-        .map(|(i, mut seen)| {
-            tokio::spawn(async move {
-                drain(i, &mut seen).await;
-                seen
-            })
-        })
-        .collect();
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    c.kill_node(2);
-    for task in reading {
-        each_once(&task.await.unwrap(), 0..200);
-    }
-    assert_eq!(c.cache(0, CACHE).entry_stream().count().await.unwrap(), 200);
 }

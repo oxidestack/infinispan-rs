@@ -133,6 +133,10 @@ commit_manager_test::state_transfer_entries_are_dropped_when_nothing_is_tracked	
 conditional_operations_concurrent_test::test_conditional_remove	adapted	ConditionalOperationsConcurrentTest#testConditionalRemove	runs REPL_SYNC where upstream uses DIST_SYNC, with an extra three-node run
 conditional_operations_concurrent_test::test_put_if_absent	adapted	ConditionalOperationsConcurrentTest#testPutIfAbsent	runs REPL_SYNC where upstream uses DIST_SYNC, with an extra three-node run
 conditional_operations_concurrent_test::test_replace	adapted	ConditionalOperationsConcurrentTest#testReplace	runs REPL_SYNC where upstream uses DIST_SYNC, with an extra three-node run
+dist_primary_death::member_process	own	-	-
+dist_primary_death::a_write_in_flight_to_a_primary_that_dies_is_retried	own	-	-
+dist_primary_death::a_write_to_a_primary_that_has_just_died_is_retried	own	-	-
+dist_primary_death::a_count_in_flight_to_a_member_that_dies_ends_with_what_the_survivors_hold	own	-	-
 expiry_wire::a_max_idle_expiration_has_no_lifespan	own	-	-
 expiry_wire::a_versioned_user_value_is_carried_as_is	own	-	-
 expiry_wire::every_expiry_vector_decodes_and_reencodes_byte_for_byte	own	-	-
@@ -390,7 +394,6 @@ state_transfer_wire::several_segments_keep_the_hash_map_order_java_wrote	own	-	-
 state_transfer_wire::start_and_cancel_segments	own	-	-
 stream_dist::a_dropped_iterator_closes_what_it_holds_open	adapted	DistributedStreamIteratorTest#testIteratorClosedWhenPartiallyIteratedRemote	an iterator is closed by dropping it; one entry per batch, not a buffer of them
 stream_dist::a_local_stream_gives_what_the_member_holds	adapted	DistributedStreamIteratorTest#testLocallyForcedStream	three members of two owners, each checked, and count() too
-stream_dist::a_member_that_cannot_be_reached_is_asked_again_after_the_view_without_it	own	-	-
 stream_dist::a_next_dropped_while_it_waits_closes_the_iteration_it_asked	own	-	-
 stream_dist::every_entry_once_through_a_join_and_a_leave	adapted	DistributedStreamIteratorTest#testNodeLeavesWhileIteratingOverContainerCausingRehashToLoseValues	a member joins and one leaves by itself, neither is killed; the iterations are half read when they do, not blocked in the data container; counts run through both changes
 stream_dist::every_member_iterates_and_counts_every_entry_once	adapted	BaseStreamTest#testObjCount,BaseStreamTest#testObjIterator,BaseStreamTest#testObjMapIterator,BaseStreamIteratorTest#simpleTest,BaseStreamIteratorTest#simpleTestLocalFilter,BaseClusteredStreamIteratorTest#simpleTestIteratorFromOtherNode,BaseClusteredStreamIteratorTest#simpleTestRemoteFilter,DistributedStreamIteratorTest#testIteratorClosedWhenIteratedFully	filters and maps are messages of the schema, not lambdas; one test over one and two owners
@@ -608,3 +611,5 @@ groups_ch_functional_test::test_grouper	adapted	GroupsChFunctionalTest#testGroup
 groups_ch_functional_test::test_rehash	adapted	GroupsChFunctionalTest#testRehash	the groups by a grouper where upstream takes @Group
 dist_write_path::a_compute_if_present_gives_the_entry_its_new_lifespan	own	-	-
 dist_write_path::a_put_if_absent_keeps_the_entry_for_its_lifespan	own	-	-
+dist_write_path::a_conditional_write_that_reached_the_primary_that_died_succeeds_on_retry	own	-	-
+dist_write_path::a_replace_that_reached_the_primary_that_died_answers_the_value_it_wrote	own	-	-

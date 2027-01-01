@@ -353,7 +353,14 @@ impl Transport {
         let header = RequestCorrelatorHeader { kind: REQCORR_REQ, req_id: request.id(), corr_id: 0 };
         msg.put_header(PROT_ID_REQUEST_CORRELATOR, HeaderValue::RequestCorrelator(header));
 
-        self.inner.channel.send_message(msg).await?;
+        if let Err(e) = self.inner.channel.send_message(msg).await {
+            // As in JGroups, a message that could not be written is not the request's failure: `UNICAST3` sends it
+            // again, or the view drops the member, which answers the request.
+            if !self.inner.channel.is_connected() {
+                return Err(e.into());
+            }
+            log::debug!("request {} was not sent, waiting for a retransmission or a new view: {e}", request.id());
+        }
         request.response().await.ok_or_else(|| TransportError(STOPPING.into()))
     }
 

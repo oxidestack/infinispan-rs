@@ -352,12 +352,7 @@ impl CacheEngine {
             Ok(Some(Response::Exception(t))) => Err(CacheError::Remote(format!("{:?}: {}", t.kind, t.message.unwrap_or_default()))),
             Ok(other) => Err(unexpected(&other)),
             Err(RemoteError::Timeout) => Err(CacheError::Timeout(format!("ISPN000476: Timed out waiting for a stream from {target:?}"))),
-            // the request never got there or its answer never came back (a member that is going, before the view
-            // says so): what was not received is asked for again
-            Err(RemoteError::Other(m)) => {
-                log::debug!("a stream's request to {target:?} failed, asking again in a later topology: {m}");
-                Ok(None)
-            }
+            Err(RemoteError::Other(m)) => Err(CacheError::Remote(m)),
         }
     }
 }

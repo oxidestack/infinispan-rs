@@ -123,6 +123,10 @@ fn deliver_inner(
         };
         if let Some(i) = &interceptor {
             i.after(&from, &to, &command).await;
+            // a member the hook killed never gets its answer back either
+            if !net.cluster.reachable(&from, &to) {
+                return Err(RemoteError::Suspect(format!("{to:?} left the view")));
+            }
         }
         match answer {
             None => Ok(None),
