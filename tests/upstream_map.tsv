@@ -17,9 +17,12 @@ bounded_data_container_test::test_default_configuration_data_container	ported	Da
 bounded_data_container_test::test_default_segmented	adapted	DataContainerFactoryTest#testDefaultSegmented	uses REPL_SYNC where upstream uses DIST_ASYNC
 bounded_data_container_test::test_eviction_remove_not_segmented	ported	DataContainerFactoryTest#testEvictionRemoveNotSegmented	-
 bounded_data_container_test::test_eviction_remove_segmented	adapted	DataContainerFactoryTest#testEvictionRemoveSegmented	uses REPL_SYNC where upstream uses DIST_ASYNC
+byte_string::a_cache_of_a_too_large_name_does_not_start	own	-	-
+byte_string::a_command_of_a_too_large_cache_name_is_never_written	own	-	-
 byte_string::empty_string	ported	ByteStringTest#testEmptyString	-
 byte_string::large_string	ported	ByteStringTest#testLargeString	-
 byte_string::short_string	ported	ByteStringTest#testShortString	-
+byte_string::too_large_string	adapted	ByteStringTest#testTooLargeString	`check_cache_name` is what refuses it; there is no ByteString type
 cache_equality::a_value_class_without_equals_is_only_equal_to_the_same_instance	own	-	-
 cache_equality::versioned_wrapper_equals_compares_version_and_value	own	-	-
 cache_notifier_impl_test::test_notify_cache_entries_evicted	adapted	CacheNotifierImplTest#testNotifyCacheEntriesEvicted	does not assert the event's cache

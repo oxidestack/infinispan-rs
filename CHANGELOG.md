@@ -25,6 +25,7 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
 - An exception response with a cause or suppressed exceptions, or of any exception class of
   `ThrowableExternalizer` but a write skew, is read and written; before, it was refused as malformed.
   `Response::Exception` now holds a `Throwable`.
+- A cache name over 255 bytes is refused when the cache starts; before, its length was written cut to one byte.
 
 ### Other changes
 

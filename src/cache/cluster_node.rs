@@ -11,7 +11,7 @@ use std::time::Duration;
 use super::encoder_cache::Cache;
 use super::write_pipeline::{CacheConfig, CacheEngine, CacheTransport, EngineEnv, RpcResult, TopologySource};
 use crate::ch::address::Address;
-use crate::commands::rpc::CacheRpcCommand;
+use crate::commands::rpc::{CacheRpcCommand, check_cache_name};
 use crate::statetransfer::lock::DistributionManager;
 use crate::statetransfer::manager::StateTransferManager;
 use crate::topology::cluster_cache_status::TopologyError;
@@ -130,6 +130,7 @@ impl ClusterNode {
     /// receive state while its initial transfer is awaited (as `ReplCluster::start_cache_with`).
     pub async fn start_cache(&self, cfg: CacheConfig) -> Result<(Cache, Arc<PhaseConfirmingHandler>), TopologyError> {
         let name = cfg.name.clone();
+        check_cache_name(&name).map_err(|e| TopologyError(e.to_string()))?;
         let transport = Arc::new(JGroupsCacheTransport { transport: self.transport.clone() });
         let distribution = DistributionManager::new();
         let dist = distribution.clone();
