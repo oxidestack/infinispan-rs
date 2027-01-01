@@ -558,11 +558,11 @@ needs the sources: `git submodule update --init`.
 | `core/marshall/AbstractSerializationContextInitializer` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/marshall/AdvancedExternalizerQuickConfigTest` | out | - | advanced externalizers, the Java-only extension point that ProtoStream schemas replace |
 | `core/marshall/AdvancedExternalizerTest` | out | - | advanced externalizers, the Java-only extension point that ProtoStream schemas replace |
-| `core/marshall/ConcurrentMarshallerTest` | in | not yet | wire marshalling (GlobalMarshaller, externalizers, encodings) |
+| `core/marshall/ConcurrentMarshallerTest` | in | adapted | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `core/marshall/DefensiveCopyTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |
 | `core/marshall/DuplicateIdTest` | out | - | advanced externalizers, the Java-only extension point that ProtoStream schemas replace |
 | `core/marshall/InvalidatedMarshalledValueTest` | out | - | invalidation and scattered modes |
-| `core/marshall/MarshallExternalizersTest` | in | not yet | wire marshalling (GlobalMarshaller, externalizers, encodings) |
+| `core/marshall/MarshallExternalizersTest` | in | adapted | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `core/marshall/MarshalledValueSingleNodeTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |
 | `core/marshall/MarshalledValuesFineGrainedTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |
 | `core/marshall/MarshallerPickAfterCacheRestart` | in | not yet | user marshaller and schema registration |
@@ -570,7 +570,7 @@ needs the sources: `git submodule update --init`.
 | `core/marshall/ServiceLoadSerializationContextInitializerTest` | in | not yet | user marshaller and schema registration |
 | `core/marshall/StoreAsBinaryConfigTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |
 | `core/marshall/TestObjectStreamMarshaller` | out | - | shared base or helper of other classes, no test method of its own |
-| `core/marshall/VersionAwareMarshallerTest` | in | partial 2/26 | wire marshalling (GlobalMarshaller, externalizers, encodings) |
+| `core/marshall/VersionAwareMarshallerTest` | in | partial 12/26 | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `core/marshall/core/ExternalizerConfigurationValidationTest` | out | - | advanced externalizers, the Java-only extension point that ProtoStream schemas replace |
 | `core/marshall/core/PrimitivesTest` | in | partial 1/2 | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `core/marshall/core/StoreAsBinaryTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |
@@ -1117,7 +1117,7 @@ needs the sources: `git submodule update --init`.
 | `core/util/ActionSequencerUnitTest` | out | - | Java internals the port does not reproduce (component registry, executors, interceptor chain, utility classes) |
 | `core/util/BaseControlledConsistentHashFactory` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/util/BlockingLocalTopologyManager` | out | - | shared base or helper of other classes, no test method of its own |
-| `core/util/ByteStringTest` | in | not yet | wire marshalling (GlobalMarshaller, externalizers, encodings) |
+| `core/util/ByteStringTest` | in | partial 3/4 | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `core/util/ClassFinderTest` | out | - | Java internals the port does not reproduce (component registry, executors, interceptor chain, utility classes) |
 | `core/util/ControlledConsistentHashFactory` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/util/ControlledRpcManager` | out | - | shared base or helper of other classes, no test method of its own |
@@ -1246,12 +1246,12 @@ needs the sources: `git submodule update --init`.
 | `commons/dataconversion/MediaTypeTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |
 | `commons/dataconversion/StandardConversionsTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |
 | `commons/hash/MurmurHash3Old` | out | - | shared base or helper of other classes, no test method of its own |
-| `commons/hash/MurmurHash3StringCompatTest` | in | not yet | wire marshalling (GlobalMarshaller, externalizers, encodings) |
+| `commons/hash/MurmurHash3StringCompatTest` | in | ported | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `commons/io/FileWatcherTest` | in | not yet | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `commons/io/SignedNumericTest` | in | not yet | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `commons/jmx/TestMBeanServerLookup` | out | - | shared base or helper of other classes, no test method of its own |
 | `commons/logging/log4j/XmlConfigurationTest` | out | - | the event log and logging set-up |
-| `commons/marshall/JavaSerializationMarshallerTest` | in | partial 1/5 | wire marshalling (GlobalMarshaller, externalizers, encodings) |
+| `commons/marshall/JavaSerializationMarshallerTest` | in | adapted | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `commons/marshall/ProtoStreamMarshallerTest` | in | not yet | user marshaller and schema registration |
 | `commons/marshall/ProtoStreamTypeIdsUniquenessTest` | in | not yet | ProtoStream codec |
 | `commons/stat/DefaultSimpleStatTest` | in | not yet | health and statistics |
@@ -1263,7 +1263,7 @@ needs the sources: `git submodule update --init`.
 | `commons/util/FileSystemLockTest` | out | - | Java internals the port does not reproduce (component registry, executors, interceptor chain, utility classes) |
 | `commons/util/GlobMatcherTest` | out | - | Java internals the port does not reproduce (component registry, executors, interceptor chain, utility classes) |
 | `commons/util/HashMapTest` | out | - | Java internals the port does not reproduce (component registry, executors, interceptor chain, utility classes) |
-| `commons/util/MarshallUtilTest` | in | partial 3/8 | wire marshalling (GlobalMarshaller, externalizers, encodings) |
+| `commons/util/MarshallUtilTest` | in | partial 6/8 | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `commons/util/MutableIntSetTest` | out | - | Java internals the port does not reproduce (component registry, executors, interceptor chain, utility classes) |
 | `commons/util/MyBrokenSampleSPI` | out | - | shared base or helper of other classes, no test method of its own |
 | `commons/util/MySampleSPI` | out | - | shared base or helper of other classes, no test method of its own |
@@ -1285,9 +1285,9 @@ needs the sources: `git submodule update --init`.
 | `protostream/core/MarshallingTest` | in | not yet | ProtoStream codec |
 | `protostream/core/ProtoLockTest` | out | - | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
 | `protostream/core/ProtobufParserTest` | in | not yet | ProtoStream codec |
-| `protostream/core/ProtobufUtilTest` | in | not yet | ProtoStream codec |
+| `protostream/core/ProtobufUtilTest` | in | partial 2/5 | ProtoStream codec |
 | `protostream/core/SchemaEvolutionTest` | in | not yet | ProtoStream codec |
-| `protostream/core/WrappingTest` | in | not yet | ProtoStream codec |
+| `protostream/core/WrappingTest` | in | adapted | ProtoStream codec |
 | `protostream/core/annotations/impl/ReservedProcessorTest` | out | - | the annotation processor, a Java compile-time code generator: message codecs are written in Rust |
 | `protostream/core/annotations/impl/testdomain/AddressAdapter` | out | - | shared base or helper of other classes, no test method of its own |
 | `protostream/core/annotations/impl/testdomain/NonProtobufEnum` | out | - | shared base or helper of other classes, no test method of its own |
@@ -1332,9 +1332,9 @@ needs the sources: `git submodule update --init`.
 | `protostream/core/impl/GenericObjectTest` | in | not yet | ProtoStream codec |
 | `protostream/core/impl/SerializationContextImplTest` | in | not yet | ProtoStream codec |
 | `protostream/core/impl/SparseBitSetTest` | out | - | Java internals the port does not reproduce (component registry, executors, interceptor chain, utility classes) |
-| `protostream/core/impl/TagWriterImplTest` | in | not yet | ProtoStream codec |
+| `protostream/core/impl/TagWriterImplTest` | in | adapted | ProtoStream codec |
 | `protostream/core/impl/TopLevelArrayTest` | in | not yet | ProtoStream codec |
-| `protostream/core/impl/UnknownFieldSetImplTest` | in | not yet | ProtoStream codec |
+| `protostream/core/impl/UnknownFieldSetImplTest` | in | partial 1/2 | ProtoStream codec |
 | `protostream/core/impl/parser/AnnotationParserTest` | out | - | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
 | `protostream/core/impl/parser/DescriptorsTest` | out | - | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
 | `protostream/core/impl/parser/ParserTest` | out | - | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
@@ -1350,7 +1350,7 @@ needs the sources: `git submodule update --init`.
 |---|---|---|---|
 | `protostream/types/types/java/Book` | out | - | shared base or helper of other classes, no test method of its own |
 | `protostream/types/types/java/BookSchema` | out | - | shared base or helper of other classes, no test method of its own |
-| `protostream/types/types/java/TypesMarshallingTest` | in | not yet | ProtoStream codec |
+| `protostream/types/types/java/TypesMarshallingTest` | in | adapted | ProtoStream codec |
 
 ## protostream/integrationtests
 

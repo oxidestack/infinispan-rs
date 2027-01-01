@@ -17,6 +17,9 @@ bounded_data_container_test::test_default_configuration_data_container	ported	Da
 bounded_data_container_test::test_default_segmented	adapted	DataContainerFactoryTest#testDefaultSegmented	uses REPL_SYNC where upstream uses DIST_ASYNC
 bounded_data_container_test::test_eviction_remove_not_segmented	ported	DataContainerFactoryTest#testEvictionRemoveNotSegmented	-
 bounded_data_container_test::test_eviction_remove_segmented	adapted	DataContainerFactoryTest#testEvictionRemoveSegmented	uses REPL_SYNC where upstream uses DIST_ASYNC
+byte_string::empty_string	ported	ByteStringTest#testEmptyString	-
+byte_string::large_string	ported	ByteStringTest#testLargeString	-
+byte_string::short_string	ported	ByteStringTest#testShortString	-
 cache_equality::a_value_class_without_equals_is_only_equal_to_the_same_instance	own	-	-
 cache_equality::versioned_wrapper_equals_compares_version_and_value	own	-	-
 cache_notifier_impl_test::test_notify_cache_entries_evicted	adapted	CacheNotifierImplTest#testNotifyCacheEntriesEvicted	does not assert the event's cache
@@ -113,6 +116,10 @@ expiry_wire::every_expiry_vector_decodes_and_reencodes_byte_for_byte	own	-	-
 expiry_wire::flags_of_a_plain_removal_have_no_zero_lock_bit	own	-	-
 expiry_wire::lifespan_expiration_matches_java	own	-	-
 expiry_wire::the_matcher_is_fixed_and_not_serialized	own	-	-
+java_serialization_marshaller::boxed_primitives	adapted	JavaSerializationMarshallerTest#testBoxedPrimitivesAndArray	the boxed values and a String, not the arrays
+java_serialization_marshaller::byte_array	adapted	JavaSerializationMarshallerTest#testPrimitiveArrays	only byte[]; other primitive arrays are not decoded
+java_serialization_marshaller::date	adapted	JavaSerializationMarshallerTest#testDate	only Instant
+java_serialization_marshaller::math	adapted	JavaSerializationMarshallerTest#testMath	decodes and re-encodes recorded JDK streams
 lib::cache::versioned::tests::a_captured_integer_nests_in_a_versioned_wrapper	own	-	-
 lib::cache::versioned::tests::an_integer_encodes_as_the_jdk_writes_it	own	-	-
 lib::ch::java_util::tests::binary_search_matches_java	own	-	-
@@ -222,6 +229,26 @@ listener_registration_test::test_non_public_listener_method	ported	ListenerRegis
 listener_registration_test::test_non_void_return_type_method	ported	ListenerRegistrationTest#testNonVoidReturnTypeMethod	-
 listener_registration_test::test_partly_unassignable_method_signature	ported	ListenerRegistrationTest#testPartlyUnassignableMethodSignature	-
 listener_registration_test::test_unassignable_method_signature	ported	ListenerRegistrationTest#testUnassignableMethodSignature	-
+marshall_externalizers::concurrent_writers	adapted	ConcurrentMarshallerTest#test000	uses REPL_SYNC where upstream uses REPL_ASYNC
+marshall_externalizers::replicate_a_user_value	adapted	MarshallExternalizersTest#testReplicateMarshallableByPojo	the user value is a Java serialization stream, not an annotated externalizer class
+marshall_externalizers::replicate_a_user_value_to_a_new_joining_node	adapted	MarshallExternalizersTest#testReplicateMarshallableByPojoToNewJoiningNode	the user value is a Java serialization stream, not an annotated externalizer class
+marshall_util::enum_ordinals	ported	MarshallUtilTest#testEnum	-
+marshall_util::negative_range	ported	MarshallUtilTest#testNegativeRange	-
+marshall_util::positive_range	ported	MarshallUtilTest#testPositiveRange	-
+marshall_util::random_positive_and_negative_ints	ported	MarshallUtilTest#testRandomPositiveInt,MarshallUtilTest#testRandomNegativeInt	-
+marshall_util::uuids	ported	MarshallUtilTest#testUUID	-
+murmur_hash3_string_compat::compare_hashes	ported	MurmurHash3StringCompatTest#compareHashes	-
+network_bytes::a_deep_or_self_multiplying_java_stream_is_a_decode_error	own	-	-
+network_bytes::a_frame_with_any_byte_changed_never_panics	own	-	-
+network_bytes::a_huge_or_negative_segment_set_is_a_decode_error	own	-	-
+network_bytes::a_negative_length_is_a_decode_error	own	-	-
+network_bytes::a_truncated_address_is_a_decode_error	own	-	-
+network_bytes::a_truncated_frame_is_an_error	own	-	-
+network_bytes::a_version_at_the_largest_long_wraps_as_javas_does	own	-	-
+network_bytes::a_write_for_a_segment_the_cache_does_not_have_is_answered_with_an_exception	own	-	-
+network_bytes::an_all_null_array_that_costs_nothing_on_the_wire_is_bounded	own	-	-
+network_bytes::an_over_long_size_is_a_decode_error	own	-	-
+network_bytes::nested_arrays_are_bounded	own	-	-
 operations_during_state_transfer_test::test_get	adapted	OperationsDuringStateTransferTest#testGet	only the non-transactional REPL_SYNC instance, default segment count, held by a pipeline hook instead of an interceptor
 operations_during_state_transfer_test::test_put	adapted	OperationsDuringStateTransferTest#testPut	only the non-transactional REPL_SYNC instance, default segment count, held by a pipeline hook instead of an interceptor
 operations_during_state_transfer_test::test_remove	adapted	OperationsDuringStateTransferTest#testRemove	only the non-transactional REPL_SYNC instance, default segment count, held by a pipeline hook instead of an interceptor
@@ -229,6 +256,55 @@ operations_during_state_transfer_test::test_replace	adapted	OperationsDuringStat
 primitives_test::an_array_length_the_buffer_cannot_hold_is_an_error_not_an_allocation	own	-	-
 primitives_test::an_unknown_primitive_sub_id_is_refused	own	-	-
 primitives_test::read_and_write_every_primitive_type	adapted	PrimitivesTest#testReadAndWrite	no unknown-primitive write error assertion, since the value type is closed
+protostream_protobuf_util_test::test_from_byte_array_with_extra_padding	adapted	ProtobufUtilTest#testFromByteArrayWithExtraPadding	hand-written User codec; asserts an error, not the Java exception class
+protostream_protobuf_util_test::test_from_wrapped_byte_array_with_extra_padding	adapted	ProtobufUtilTest#testFromWrappedByteArrayWithExtraPadding	hand-written User codec; asserts an error, not the Java exception class
+protostream_tag_writer_impl_test::test_byte_array_encode_and_decode	adapted	TagWriterImplTest#testByteArrayEncodeAndDecode	one Rust writer: a fresh buffer and one that already holds bytes, fixed seeds
+protostream_tag_writer_impl_test::test_output_stream_encode_and_decode	adapted	TagWriterImplTest#testOutputStreamEncodeAndDecode	one Rust writer: a fresh buffer and one that already holds bytes, fixed seeds
+protostream_types_marshalling_test::test_big_decimal	adapted	TypesMarshallingTest#testBigDecimal	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_big_integer	adapted	TypesMarshallingTest#testBigInteger	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_bit_set	adapted	TypesMarshallingTest#testBitSet	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_container_with_books	adapted	TypesMarshallingTest#testContainerWithBooks	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_container_with_string	adapted	TypesMarshallingTest#testContainerWithString	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_date	adapted	TypesMarshallingTest#testDate	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_instant	adapted	TypesMarshallingTest#testInstant	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_local_date	adapted	TypesMarshallingTest#testLocalDate	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_local_date_time	adapted	TypesMarshallingTest#testLocalDateTime	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_local_time	adapted	TypesMarshallingTest#testLocalTime	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_month	adapted	TypesMarshallingTest#testMonth	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_month_day	adapted	TypesMarshallingTest#testMonthDay	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_offset	adapted	TypesMarshallingTest#testOffset	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_offset_time	adapted	TypesMarshallingTest#testOffsetTime	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_period	adapted	TypesMarshallingTest#testPeriod	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_primitive_collection_compatibility	adapted	TypesMarshallingTest#testPrimitiveCollectionCompatibility	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_uuid	adapted	TypesMarshallingTest#testUUID	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_year	adapted	TypesMarshallingTest#testYear	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_zone_id	adapted	TypesMarshallingTest#testZoneId	the wrapped and byte-array methods only, fixed values
+protostream_types_marshalling_test::test_zoned_time	adapted	TypesMarshallingTest#testZonedTime	the wrapped and byte-array methods only, fixed values
+protostream_unknown_field_set_impl_test::test_protobuf_roundtrip	adapted	UnknownFieldSetImplTest#testProtobufRoundtrip	the User message is encoded by a hand-written codec
+protostream_vectors::a_length_above_127_moves_the_nested_body_up	own	-	-
+protostream_vectors::common_types_and_generated_messages	own	-	-
+protostream_vectors::hostile_nesting_and_sizes_are_refused	own	-	-
+protostream_vectors::tag_reader	own	-	-
+protostream_vectors::tag_writer	own	-	-
+protostream_vectors::unknown_field_set	own	-	-
+protostream_vectors::wrapped_message	own	-	-
+protostream_wrapping_test::test_marshall_boolean	adapted	WrappingTest#testMarshallBoolean	hand-written codecs and Value variants stand for the Java classes and marshallers
+protostream_wrapping_test::test_marshall_byte	adapted	WrappingTest#testMarshallByte	hand-written codecs and Value variants stand for the Java classes and marshallers
+protostream_wrapping_test::test_marshall_bytes	adapted	WrappingTest#testMarshallBytes	hand-written codecs and Value variants stand for the Java classes and marshallers
+protostream_wrapping_test::test_marshall_char	adapted	WrappingTest#testMarshallChar	hand-written codecs and Value variants stand for the Java classes and marshallers
+protostream_wrapping_test::test_marshall_date	adapted	WrappingTest#testMarshallDate	hand-written codecs and Value variants stand for the Java classes and marshallers
+protostream_wrapping_test::test_marshall_double	adapted	WrappingTest#testMarshallDouble	hand-written codecs and Value variants stand for the Java classes and marshallers
+protostream_wrapping_test::test_marshall_enum	adapted	WrappingTest#testMarshallEnum	hand-written codecs and Value variants stand for the Java classes and marshallers
+protostream_wrapping_test::test_marshall_float	adapted	WrappingTest#testMarshallFloat	hand-written codecs and Value variants stand for the Java classes and marshallers
+protostream_wrapping_test::test_marshall_instant	adapted	WrappingTest#testMarshallInstant	hand-written codecs and Value variants stand for the Java classes and marshallers
+protostream_wrapping_test::test_marshall_int	adapted	WrappingTest#testMarshallInt	hand-written codecs and Value variants stand for the Java classes and marshallers
+protostream_wrapping_test::test_marshall_int_array	adapted	WrappingTest#testMarshallIntArray	hand-written codecs and Value variants stand for the Java classes and marshallers
+protostream_wrapping_test::test_marshall_long	adapted	WrappingTest#testMarshallLong	hand-written codecs and Value variants stand for the Java classes and marshallers
+protostream_wrapping_test::test_marshall_null	adapted	WrappingTest#testMarshallNull	hand-written codecs and Value variants stand for the Java classes and marshallers
+protostream_wrapping_test::test_marshall_object	adapted	WrappingTest#testMarshallObject	hand-written codecs and Value variants stand for the Java classes and marshallers
+protostream_wrapping_test::test_marshall_short	adapted	WrappingTest#testMarshallShort	hand-written codecs and Value variants stand for the Java classes and marshallers
+protostream_wrapping_test::test_marshall_string	adapted	WrappingTest#testMarshallString	hand-written codecs and Value variants stand for the Java classes and marshallers
+protostream_wrapping_test::test_marshall_user_list	adapted	WrappingTest#testMarshallUserList	hand-written codecs and Value variants stand for the Java classes and marshallers
 repl_command_retry_test::test_retry_after_join_non_transactional	ported	ReplCommandRetryTest#testRetryAfterJoinNonTransactional	-
 repl_write_path::clear_from_any_node_empties_every_node	own	-	-
 repl_write_path::compute_with_the_mockserver_lambda_increments_the_version_everywhere	own	-	-
@@ -305,10 +381,24 @@ topology_java_interop::java_coordinator_rust_joiner	own	-	-
 topology_java_interop::rust_coordinator_java_joiner	own	-	-
 topology_jgroups::a_joiner_goes_through_the_four_phases_with_the_coordinator	own	-	-
 topology_jgroups::a_new_coordinator_recovers_the_cache_status_when_the_old_one_leaves	own	-	-
+topology_pair::a_java_pair_s_commands_decode_with_javas_phase_and_reencode_byte_for_byte	own	-	-
 topology_wire::cache_join_info_matches_java	own	-	-
 topology_wire::cache_topology_matches_java_in_every_phase_and_round_trips	own	-	-
 topology_wire::commands_match_java_and_round_trip	own	-	-
 topology_wire::responses_match_java_and_round_trip	own	-	-
+version_aware_marshaller::arrays_match_java	adapted	VersionAwareMarshallerTest#testArrays	Object[] and String[] only
+version_aware_marshaller::byte_array	ported	VersionAwareMarshallerTest#testByteArray	-
+version_aware_marshaller::exception_response	adapted	VersionAwareMarshallerTest#testExceptionResponse	an exception without a cause or message
+version_aware_marshaller::immutable_response_marshalling	adapted	VersionAwareMarshallerTest#testImmutableResponseMarshalling	no UnsureResponse
+version_aware_marshaller::internal_cache_entry_marshalling	adapted	VersionAwareMarshallerTest#testInternalCacheEntryMarshalling	the entry kinds the port has
+version_aware_marshaller::internal_cache_value_marshalling	ported	VersionAwareMarshallerTest#testInternalCacheValueMarshalling	-
+version_aware_marshaller::jgroups_address_marshalling	ported	VersionAwareMarshallerTest#testJGroupsAddressMarshalling	-
+version_aware_marshaller::long_arrays	ported	VersionAwareMarshallerTest#testLongArrays	-
+version_aware_marshaller::long_put_key_value_command	adapted	VersionAwareMarshallerTest#testLongPutKeyValueCommand	without a cache manager
+version_aware_marshaller::replicable_commands_marshalling	adapted	VersionAwareMarshallerTest#testReplicableCommandsMarshalling	the Put, Remove, Replace, Clear and ClusteredGet commands only
+version_aware_marshaller::state_transfer_control_command	ported	VersionAwareMarshallerTest#testStateTransferControlCommand	-
+version_aware_marshaller::string_from_java_bytes	adapted	VersionAwareMarshallerTest#testErrorUnmarshallInputStreamAvailable	no input stream
+version_aware_marshaller::transient_internal_cache_values_match_java	own	-	-
 write_commands_wire::blob_and_plain_string_values_round_trip	own	-	-
 write_commands_wire::clustered_get_matches_java	own	-	-
 write_commands_wire::compute_command_with_the_mockserver_lambda_matches_java	own	-	-
