@@ -442,7 +442,48 @@ enum HandleSlot {
     Value(JavaValue),
 }
 
+/// How deep a stream's values and class hierarchies may nest: they are read, cloned, compared and dropped by
+/// recursion.
+const MAX_DEPTH: u32 = 128;
+/// How much the back-references of one stream may copy, in values and bytes of their text and arrays.
+const MAX_COPIED: usize = 64 << 20;
+
+/// The levels a value nests and what a copy of it weighs.
+fn measure(v: &JavaValue) -> (u32, usize) {
+    let mut height = 0;
+    let mut weight = 1;
+    let mut add = |v: &JavaValue| {
+        let (h, w) = measure(v);
+        height = height.max(h);
+        weight += w;
+    };
+    let mut bytes = 0;
+    match v {
+        JavaValue::Str(s) => bytes = s.len(),
+        JavaValue::ByteArray { bytes: b, .. } => bytes = b.len(),
+        JavaValue::Object { levels, .. } => {
+            for level in levels {
+                for f in &level.fields {
+                    if let FieldValue::Obj(v) = f {
+                        add(v);
+                    }
+                }
+                for item in &level.annotation {
+                    match item {
+                        AnnotationItem::Block(b) => bytes += b.len(),
+                        AnnotationItem::Object(v) => add(v),
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    (height + 1, weight + bytes)
+}
+
 struct StreamReader<'a> {
+    depth: u32,
+    copied: usize,
     r: ByteReader<'a>,
     handles: Vec<HandleSlot>,
     allow_list: Option<&'a ClassAllowList>,
@@ -459,6 +500,8 @@ impl<'a> StreamReader<'a> {
             )));
         }
         Ok(Self {
+            depth: 0,
+            copied: 0,
             r,
             handles: Vec::new(),
             allow_list,
@@ -469,6 +512,16 @@ impl<'a> StreamReader<'a> {
         let len = self.r.read_unsigned_short()? as usize;
         let bytes = self.r.read_raw(len)?;
         modified_utf8_decode(bytes)
+    }
+
+    fn nested<T>(&mut self, body: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.depth == MAX_DEPTH {
+            return Err(Error::Malformed("java stream nested too deeply".into()));
+        }
+        self.depth += 1;
+        let read = body(self);
+        self.depth -= 1;
+        read
     }
 
     fn alloc_slot(&mut self) -> usize {
@@ -499,7 +552,7 @@ impl<'a> StreamReader<'a> {
                     ))),
                 }
             }
-            TC_CLASSDESC => Ok(Some(self.read_fresh_class_desc()?)),
+            TC_CLASSDESC => Ok(Some(self.nested(Self::read_fresh_class_desc)?)),
             other => Err(Error::UnknownTag {
                 what: "classDesc tag",
                 value: other as i64,
@@ -552,6 +605,11 @@ impl<'a> StreamReader<'a> {
             )));
         }
         let super_desc = self.read_class_desc_ref()?;
+        // a back-referenced superclass extends the chain without recursing
+        let above = std::iter::successors(super_desc.as_deref(), |c| c.super_desc.as_deref()).count();
+        if above >= MAX_DEPTH as usize {
+            return Err(Error::Malformed(format!("class '{name}' has too many superclasses")));
+        }
 
         let class = Rc::new(ClassDesc {
             name,
@@ -611,13 +669,24 @@ impl<'a> StreamReader<'a> {
     }
 
     fn read_value_with_tag(&mut self, tag: u8) -> Result<JavaValue> {
+        self.nested(|s| s.read_tagged(tag))
+    }
+
+    fn read_tagged(&mut self, tag: u8) -> Result<JavaValue> {
         match tag {
             TC_NULL => Ok(JavaValue::Null),
             TC_REFERENCE => {
                 let handle = self.r.read_int()? as u32;
                 let idx = self.handle_index(handle)?;
                 match &self.handles[idx] {
-                    HandleSlot::Value(v) => Ok(v.clone()),
+                    HandleSlot::Value(v) => {
+                        let (height, weight) = measure(v);
+                        self.copied = self.copied.saturating_add(weight);
+                        if self.depth + height > MAX_DEPTH + 1 || self.copied > MAX_COPIED {
+                            return Err(Error::Malformed("java stream back-references grow too large".into()));
+                        }
+                        Ok(v.clone())
+                    }
                     _ => Err(Error::Malformed(format!(
                         "handle {handle:#x} does not refer to a value"
                     ))),

@@ -10,6 +10,10 @@ use crate::marshall::error::{Error, Result};
 use crate::marshall::marshall_util::{marshall_size, unmarshall_size};
 use crate::topology::wire::{ObjectInput, ObjectOutput};
 
+/// The most segments read from a peer, in a set or as a cache's segment count: a set names its size in a few
+/// bytes, and materialising `Integer.MAX_VALUE` segments would take the node down. Upstream's default is 256.
+pub const MAX_SEGMENTS: u32 = 1 << 20;
+
 /// The Java class an [`IntSet`] was, or is to be, written as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum IntSetClass {
@@ -163,6 +167,9 @@ impl ObjectInput<'_> {
         let kind = self.r.read_unsigned_byte()?;
         let bits = |this: &mut Self, class| -> Result<IntSet> {
             let len = unmarshall_size(&mut this.r)?;
+            if len > (MAX_SEGMENTS / 8) as i32 {
+                return Err(Error::Malformed(format!("segment set of {len} bytes")));
+            }
             let bytes = if len > 0 { this.r.read_raw(len as usize)?.to_vec() } else { Vec::new() };
             let mut s = IntSet::new().with_class(class);
             for (i, b) in bytes.iter().enumerate() {
@@ -174,11 +181,18 @@ impl ObjectInput<'_> {
             }
             Ok(s)
         };
+        let bounded = |this: &mut Self, what| -> Result<i32> {
+            let v = this.read_unsigned_int()?;
+            if v > MAX_SEGMENTS {
+                return Err(Error::Malformed(format!("segment set {what} {v}")));
+            }
+            Ok(v as i32)
+        };
         match kind {
-            0 => Ok(IntSet::range(self.read_unsigned_int()? as i32).with_class(IntSetClass::Range)),
+            0 => Ok(IntSet::range(bounded(self, "range")?).with_class(IntSetClass::Range)),
             1 => bits(self, IntSetClass::Small),
             2 => Ok(IntSet::new().with_class(IntSetClass::Empty)),
-            3 => Ok(IntSet::of([self.read_unsigned_int()? as i32]).with_class(IntSetClass::Singleton)),
+            3 => Ok(IntSet::of([bounded(self, "element")?]).with_class(IntSetClass::Singleton)),
             4 => bits(self, IntSetClass::Concurrent),
             other => Err(Error::UnknownTag { what: "IntSet class", value: other as i64 }),
         }

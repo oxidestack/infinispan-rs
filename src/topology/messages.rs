@@ -3,7 +3,8 @@
 //! `Response` wrappers (`remoting/responses/`).
 
 use super::cache_topology::CacheTopology;
-use super::wire::{ID_NULL, ObjectInput, ObjectOutput, Reusable};
+use super::wire::{ID_NULL, ObjectInput, ObjectOutput, Reusable, require_members};
+use crate::statetransfer::int_set::MAX_SEGMENTS;
 use crate::ch::address::Address;
 use crate::ch::java_util::{HashMapInit, hash_map_iteration_order};
 use crate::marshall::error::{Error, Result};
@@ -477,6 +478,10 @@ impl ObjectInput<'_> {
             unmarshall_enum_ordinal(&mut self.r)?.ok_or_else(|| Error::Malformed("null cache mode".into()))?,
         )?;
         let capacity_factor = self.r.read_float()?;
+        // the coordinator builds the cache's hashes from these
+        if !(1..=MAX_SEGMENTS as i32).contains(&num_segments) || num_owners < 1 {
+            return Err(Error::Malformed(format!("{num_segments} segments with {num_owners} owners")));
+        }
         let mut peek = self.r;
         let persistent_uuid = if peek.read_unsigned_byte()? == ID_NULL {
             self.r.read_unsigned_byte()?;
@@ -516,7 +521,9 @@ impl ObjectInput<'_> {
         let current = if size < 0 {
             None
         } else {
-            Some((0..size).map(|_| self.read_address()).collect::<Result<Vec<_>>>()?)
+            let members = (0..size).map(|_| self.read_address()).collect::<Result<Vec<_>>>()?;
+            require_members(&members)?;
+            Some(members)
         };
         Ok(CacheStatusResponse { cache_join_info, cache_topology, stable_topology, availability_mode, current })
     }

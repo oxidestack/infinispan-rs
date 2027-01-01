@@ -40,7 +40,7 @@ impl StoredEntry {
     /// `ExpiryHelper.isExpiredMortal(lifespan, created, now)`: `lifespan > -1 && created > -1 && lifespan + created <= now`.
     pub fn expired(&self, now: i64) -> bool {
         let l = self.metadata.map(|m| m.lifespan_ms()).unwrap_or(-1);
-        l >= 0 && now >= self.created + l
+        l >= 0 && now >= self.created.wrapping_add(l)
     }
 
     /// The `InternalCacheEntry` upstream's `InternalEntryFactoryImpl` would hold for this entry: stored

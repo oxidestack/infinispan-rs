@@ -267,7 +267,8 @@ impl<'a> ByteReader<'a> {
     }
 
     fn check(&self, len: usize) -> Result<()> {
-        if self.pos + len > self.buf.len() {
+        // `len` comes off the wire: a negative `int` length is a huge `usize`, and `pos + len` would overflow
+        if len > self.remaining() {
             Err(Error::Eof)
         } else {
             Ok(())

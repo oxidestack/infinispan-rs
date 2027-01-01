@@ -41,6 +41,11 @@ const FLAG_ARRAY_SMALL: u8 = 0x40;
 const FLAG_ARRAY_MEDIUM: u8 = 0x80;
 const FLAG_ARRAY_LARGE: u8 = 0xC0;
 
+/// How deep arrays may nest in a value read: the reader recurses per level.
+const MAX_ARRAY_DEPTH: u32 = 64;
+/// The longest all-null array read. Its elements take no bytes, so nothing else bounds the allocation.
+const MAX_NULL_ARRAY: usize = 1 << 20;
+
 const SMALL_ARRAY_MIN: usize = 1;
 const SMALL_ARRAY_MAX: usize = 0x100;
 const MEDIUM_ARRAY_MIN: usize = 0x101;
@@ -87,13 +92,13 @@ pub fn read_nullable(r: &mut ByteReader) -> Result<Value> {
     if tag == ID_NULL {
         return Ok(Value::Null);
     }
-    read_non_nullable(r, tag)
+    read_non_nullable(r, tag, 0)
 }
 
-fn read_non_nullable(r: &mut ByteReader, tag: u8) -> Result<Value> {
+fn read_non_nullable(r: &mut ByteReader, tag: u8, depth: u32) -> Result<Value> {
     match tag {
         ID_PRIMITIVE => Ok(Value::Primitive(r.read_primitive()?)),
-        ID_ARRAY => read_array(r),
+        ID_ARRAY => read_array(r, depth),
         ID_INTERNAL | ID_EXTERNAL | ID_ANNOTATED | ID_CLASS | ID_UNKNOWN | ID_LAMBDA => {
             Err(Error::UnknownTag {
                 what: "GlobalMarshaller type byte (not yet ported — needs the externalizer registry, see module docs)",
@@ -211,7 +216,10 @@ fn single_primitive_id(elements: &[Option<Value>]) -> Option<u8> {
 }
 
 /// `GlobalMarshaller.readArray` (`:741-839`), matching the subset `write_array` produces above.
-fn read_array(r: &mut ByteReader) -> Result<Value> {
+fn read_array(r: &mut ByteReader, depth: u32) -> Result<Value> {
+    if depth == MAX_ARRAY_DEPTH {
+        return Err(Error::Malformed("arrays nested too deeply".into()));
+    }
     let flags = r.read_unsigned_byte()?;
     let component_type = flags & TYPE_MASK;
     if component_type != ID_PRIMITIVE {
@@ -231,6 +239,9 @@ fn read_array(r: &mut ByteReader) -> Result<Value> {
     };
 
     if (flags & FLAG_ALL_NULL) != 0 {
+        if len > MAX_NULL_ARRAY {
+            return Err(Error::Malformed(format!("all-null array of {len} elements")));
+        }
         return Ok(Value::Array(vec![None; len]));
     }
 
@@ -242,7 +253,7 @@ fn read_array(r: &mut ByteReader) -> Result<Value> {
                 if tag == ID_NULL {
                     Ok(None)
                 } else {
-                    Ok(Some(read_non_nullable(r, tag)?))
+                    Ok(Some(read_non_nullable(r, tag, depth + 1)?))
                 }
             })
             .collect::<Result<Vec<_>>>()?;

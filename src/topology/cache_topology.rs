@@ -1,7 +1,7 @@
 //! Port of `CacheTopology` and its `Phase` (core 15.0.19.Final, `topology/CacheTopology.java`),
 //! plus the `ConsistentHash` the REPL port can carry.
 
-use super::wire::{ID_NULL, ObjectInput, ObjectOutput, Reusable};
+use super::wire::{ID_NULL, ObjectInput, ObjectOutput, Reusable, require_members};
 use crate::ch::address::Address;
 use crate::ch::replicated_consistent_hash::ReplicatedConsistentHash;
 use crate::marshall::error::{Error, Result};
@@ -253,6 +253,7 @@ impl ObjectInput<'_> {
             let pending = o.read_consistent_hash()?;
             let union = o.read_consistent_hash()?;
             let actual_members = o.read_address_list()?;
+            require_members(&actual_members)?;
             let persistent = o.read_nullable_address_list()?;
             let phase = Phase::from_ordinal(
                 unmarshall_enum_ordinal(&mut o.r)?.ok_or_else(|| Error::Malformed("null phase".into()))?,
