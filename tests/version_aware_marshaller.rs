@@ -145,7 +145,7 @@ fn internal_cache_entry_marshalling() {
 fn internal_cache_value_marshalling() {
     for mortal in [None, Some((1_700_000_000_123, 10_000))] {
         for transient in [None, Some((1_700_000_000_456, 20_000))] {
-            let value = InternalCacheValue { value: CacheObject::string("v"), mortal, transient };
+            let value = InternalCacheValue { value: CacheObject::string("v"), mortal, transient, metadata: None };
             response_round_trip(&Response::Successful(Some(Box::new(ResponseValue::InternalCacheValue(value)))));
         }
     }
@@ -154,7 +154,7 @@ fn internal_cache_value_marshalling() {
 #[test]
 fn transient_internal_cache_values_match_java() {
     for (name, mortal) in [("resp:icv-transient", None), ("resp:icv-transient-mortal", Some((1_700_000_000_123, 10_000)))] {
-        let value = InternalCacheValue { value: CacheObject::string("v"), mortal, transient: Some((1_700_000_000_456, 20_000)) };
+        let value = InternalCacheValue { value: CacheObject::string("v"), mortal, transient: Some((1_700_000_000_456, 20_000)), metadata: None };
         let bytes = response_round_trip(&Response::Successful(Some(Box::new(ResponseValue::InternalCacheValue(value)))));
         assert_eq!(hex(&bytes), hex(&vector(name)), "{name}");
     }

@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use crate::commands::metadata::Metadata;
 use crate::marshall::error::{Error, Result};
 use crate::marshall::global::{self, Value};
 use crate::marshall::primitives::PrimitiveValue;
@@ -136,6 +137,15 @@ impl ObjectInput<'_> {
     }
 }
 
+/// The externalizer ids of the `Metadata*CacheValue` classes, in the order of the plain ones.
+pub const ID_METADATA_IMMORTAL_VALUE: u8 = 42;
+/// The externalizer id of `MetadataMortalCacheValue`.
+pub const ID_METADATA_MORTAL_VALUE: u8 = 43;
+/// The externalizer id of `MetadataTransientCacheValue`.
+pub const ID_METADATA_TRANSIENT_VALUE: u8 = 44;
+/// The externalizer id of `MetadataTransientMortalCacheValue`.
+pub const ID_METADATA_TRANSIENT_MORTAL_VALUE: u8 = 45;
+
 /// The externalizer id of `ImmortalCacheValue`.
 pub const ID_IMMORTAL_VALUE: u8 = 11;
 /// The externalizer id of `MortalCacheValue`.
@@ -147,8 +157,9 @@ pub const ID_TRANSIENT_VALUE: u8 = 13;
 pub const ID_TRANSIENT_MORTAL_VALUE: u8 = 14;
 
 /// `ImmortalCacheValue`, `MortalCacheValue`, `TransientCacheValue` and `TransientMortalCacheValue`
-/// (`container/entries/*CacheValue.java`, externalizers ids 11 to 14): what a `ClusteredGetCommand` returns.
-/// `PrivateMetadata` is `null`.
+/// (`container/entries/*CacheValue.java`, externalizers ids 11 to 14), and the `Metadata*CacheValue` classes
+/// (`container/entries/metadata/`, ids 42 to 45) of an entry that stores its metadata: what a `ClusteredGetCommand`
+/// returns. `PrivateMetadata` is `null`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InternalCacheValue {
     /// The value.
@@ -157,6 +168,9 @@ pub struct InternalCacheValue {
     pub mortal: Option<(i64, i64)>,
     /// `(last_used, max_idle)` of a transient value, milliseconds.
     pub transient: Option<(i64, i64)>,
+    /// The metadata of a `Metadata*CacheValue`. The durations of `mortal` and `transient` are then its own: they
+    /// are not written beside it.
+    pub metadata: Option<Metadata>,
 }
 
 impl ObjectOutput {
@@ -169,19 +183,29 @@ impl ObjectOutput {
         self.w.write_unsigned_byte(v as u8);
     }
 
-    /// Writes `v` with the externalizer of its value class (immortal, mortal, transient or both).
+    /// Writes `v` with the externalizer of its value class (immortal, mortal, transient or both, with or without
+    /// metadata).
     pub fn write_internal_cache_value(&mut self, v: &InternalCacheValue) {
-        self.write_internal_header(match (v.mortal, v.transient) {
+        let plain = match (v.mortal, v.transient) {
             (None, None) => ID_IMMORTAL_VALUE,
             (Some(_), None) => ID_MORTAL_VALUE,
             (None, Some(_)) => ID_TRANSIENT_VALUE,
             (Some(_), Some(_)) => ID_TRANSIENT_MORTAL_VALUE,
+        };
+        self.write_internal_header(match v.metadata {
+            None => plain,
+            Some(_) => plain - ID_IMMORTAL_VALUE + ID_METADATA_IMMORTAL_VALUE,
         });
         self.write_cache_object(&v.value);
         self.write_null(); // PrivateMetadata
+        if let Some(m) = &v.metadata {
+            self.write_metadata(Some(m));
+        }
         for (time, duration) in [v.mortal, v.transient].into_iter().flatten() {
             self.write_unsigned_long(time as u64);
-            self.w.write_long(duration);
+            if v.metadata.is_none() {
+                self.w.write_long(duration);
+            }
         }
     }
 }
@@ -204,27 +228,46 @@ impl ObjectInput<'_> {
         }
     }
 
-    /// Reads an `InternalCacheValue` of any of the four value classes without metadata.
+    /// Reads an `InternalCacheValue` of any of the eight value classes.
     pub fn read_internal_cache_value(&mut self) -> Result<InternalCacheValue> {
         if self.r.read_unsigned_byte()? != crate::topology::wire::ID_INTERNAL {
             return Err(Error::Malformed("InternalCacheValue is not an internal object".into()));
         }
         let id = self.r.read_unsigned_byte()?;
-        if !(ID_IMMORTAL_VALUE..=ID_TRANSIENT_MORTAL_VALUE).contains(&id) {
-            return Err(Error::UnknownTag { what: "InternalCacheValue externalizer id", value: id as i64 });
-        }
+        let (plain, stores_metadata) = match id {
+            ID_IMMORTAL_VALUE..=ID_TRANSIENT_MORTAL_VALUE => (id, false),
+            ID_METADATA_IMMORTAL_VALUE..=ID_METADATA_TRANSIENT_MORTAL_VALUE => (id - ID_METADATA_IMMORTAL_VALUE + ID_IMMORTAL_VALUE, true),
+            other => return Err(Error::UnknownTag { what: "InternalCacheValue externalizer id", value: other as i64 }),
+        };
         let value = self.read_cache_object()?;
         if self.r.read_unsigned_byte()? != ID_NULL {
             return Err(Error::Malformed("PrivateMetadata is not modelled".into()));
         }
-        let mortal = match id {
-            ID_MORTAL_VALUE | ID_TRANSIENT_MORTAL_VALUE => Some((self.read_unsigned_long()? as i64, self.r.read_long()?)),
+        let metadata = if stores_metadata {
+            Some(self.read_metadata()?.ok_or_else(|| Error::Malformed("null metadata".into()))?)
+        } else {
+            None
+        };
+        let mortal = match plain {
+            ID_MORTAL_VALUE | ID_TRANSIENT_MORTAL_VALUE => {
+                let created = self.read_unsigned_long()? as i64;
+                Some((created, match &metadata {
+                    Some(m) => m.lifespan_ms(),
+                    None => self.r.read_long()?,
+                }))
+            }
             _ => None,
         };
-        let transient = match id {
-            ID_TRANSIENT_VALUE | ID_TRANSIENT_MORTAL_VALUE => Some((self.read_unsigned_long()? as i64, self.r.read_long()?)),
+        let transient = match plain {
+            ID_TRANSIENT_VALUE | ID_TRANSIENT_MORTAL_VALUE => {
+                let last_used = self.read_unsigned_long()? as i64;
+                Some((last_used, match &metadata {
+                    Some(m) => m.max_idle_ms(),
+                    None => self.r.read_long()?,
+                }))
+            }
             _ => None,
         };
-        Ok(InternalCacheValue { value, mortal, transient })
+        Ok(InternalCacheValue { value, mortal, transient, metadata })
     }
 }

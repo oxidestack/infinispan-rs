@@ -542,7 +542,8 @@ impl ObjectInput<'_> {
                 let name = self.r.read_utf()?;
                 Ok(Some(ResponseValue::RebalancingStatus(super::cluster_cache_status::RebalancingStatus::from_name(&name)?)))
             }
-            crate::commands::object::ID_IMMORTAL_VALUE..=crate::commands::object::ID_TRANSIENT_MORTAL_VALUE => {
+            crate::commands::object::ID_IMMORTAL_VALUE..=crate::commands::object::ID_TRANSIENT_MORTAL_VALUE
+            | crate::commands::object::ID_METADATA_IMMORTAL_VALUE..=crate::commands::object::ID_METADATA_TRANSIENT_MORTAL_VALUE => {
                 Ok(Some(ResponseValue::InternalCacheValue(self.read_internal_cache_value()?)))
             }
             ID_CACHE_STATUS_RESPONSE => Ok(Some(ResponseValue::CacheStatus(self.read_cache_status_response()?))),

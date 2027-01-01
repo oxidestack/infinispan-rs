@@ -26,6 +26,9 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
   `ThrowableExternalizer` but a write skew, is read and written; before, it was refused as malformed.
   `Response::Exception` now holds a `Throwable`.
 - A cache name over 255 bytes is refused when the cache starts; before, its length was written cut to one byte.
+- A `ClusteredGet` answer carries when the entry was created and last used, its max idle time and its metadata;
+  before, a mortal value was answered as created at 0 and a transient one as never expiring, and a versioned value from a
+  Java node was an unknown tag. `InternalCacheValue` gained `metadata`.
 
 ### Other changes
 
