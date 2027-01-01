@@ -1,0 +1,62 @@
+# Behaviour: Infinispan 14.0.35 to 15.0.19
+
+What changed in the Java sources of the modules this crate ports, and what the crate did with it. Paths are under
+`core/src/main/java/org/infinispan/`. The wire form (the marshaller, ProtoStream, the commands' fields) and the
+consistent hashes are ported and verified apart from this list.
+
+## Ported
+
+| Java | Change | Here |
+|---|---|---|
+| `remoting/transport/jgroups/JGroupsTransport` | `receiveClusterView` rejects a view that is not newer than the installed one | `topology::jgroups_transport` |
+| `notifications/cachelistener/CacheNotifierImpl`, `filter/CacheEventConverter` | `includeOldValue()`: a converter that says no gets events without the old value | `notify::filter`, `notify::cache_notifier` |
+| `topology`, `statetransfer` | the two-phase rebalance and the `TRANSITORY` phase are gone | `topology::cache_topology` |
+| `statetransfer`, `commands/statetransfer` | state is no longer pushed (scattered caches only) | `statetransfer` |
+
+Not a change of 15, found while comparing: `RemoteGetSingleKeyCollector` fails a remote read on an exceptional or
+unexpected answer. The port returned "no value"; it now returns the error (`cache::write_pipeline`).
+
+## Not ported, and why
+
+| Java | Change | Why |
+|---|---|---|
+| `interceptors`, `distribution`, `statetransfer`, `remoting`, `topology`, `notifications`, `container` | every hunk of scattered and biased-read support, removed in 15 | scattered caches were never ported |
+| `topology/ClusterCacheStatus` | `setCurrentTopologyAsStable` moves its replicated-mode check | it guards persisted state, which is not ported |
+| `topology/ClusterCacheStatus`, `RebalanceConfirmationCollector`, `TopologyManagementHelper`, `util/StaggeredRequest` | `synchronized` becomes `ReentrantLock` | Java virtual-thread concerns, no behaviour |
+| `topology/LocalTopologyManagerImpl` | lifecycle check before running; a failed join throws `new CacheException(cause)` | component lifecycle and the Java exception type of a local call |
+| `topology/ClusterTopologyManagerImpl` | log guards | no behaviour |
+| `remoting/inboundhandler/TrianglePerCacheInboundInvocationHandler`, `DeliverOrder`, `interceptors/distribution/Triangle*`, `L1*`, `Tx*` | distributed and transactional write paths; new `DeliverOrder` values used only by them | the port is non-transactional `REPL_SYNC` |
+| `remoting/rpc/RpcManagerImpl` | tracing spans and statistics | tracing and JMX are not ported |
+| `remoting/transport/jgroups/JGroupsTransport` | the no-flow-control flag, `DATA_SOURCE`, telemetry, cross-site view and backup calls, `waitForView` removed | cross-site and telemetry are not ported; the rest is internal |
+| `statetransfer/StateTransferManagerImpl` | which internal caches a zero-capacity node waits for (`GLOBAL_STATE_INTERNAL_CACHES`) | global state is not ported |
+| `container/entries`, `container/offheap` | `isInvalidated`; off-heap layout | invalidation mode and off-heap storage are not ported |
+| `container/impl/EntryFactoryImpl`, `interceptors/impl/EntryWrappingInterceptor` | `isolationLevel` is renamed `lockIsolationLevel` | configuration naming |
+| `interceptors/impl/CallInterceptor` | a write that returns its entry returns a copy of it | returned entries (`putAsyncReturnEntry`) are not ported |
+| `interceptors/locking/ClusteringDependentLogic`, `NotifyHelper` | created, removed and expired are read from the entry where it is notified | internal |
+| `util/concurrent/locks` | `InfinispanLock` allocates less; pending-transaction waits removed | no behaviour; transactions |
+| `cache/impl` | `Cache.query`, `AliasCache`; default metadata follows a changed configuration; `SimpleCacheImpl` expiry and visit listeners | query, aliases, runtime reconfiguration and simple (local) caches are not ported |
+| `cache/impl/EncoderCache`, `DecoratedCache`, `InvocationHelper` | fewer future allocations; implicit-transaction rollback errors | no behaviour; transactions |
+| `expiration` | `TimeoutException` moves to `commons` | Java packaging |
+| `distribution/ch/impl` | immutable collections; `HashFunctionPartitioner` takes a bit mask, the same 31 bits for MurmurHash3 | no behaviour |
+| `distribution/group` | `Grouper.computeGroup` default; `GroupFilter` removed | grouping is not ported |
+| `factories/InterceptorChainFactory`, `EmptyConstructorNamedCacheFactory` | custom interceptors and scattered, biased and IRAC components are gone; a traced persistence manager | not ported: the port has no interceptor chain to configure, no stores and no cross-site |
+| `factories/GlobalComponentRegistry`, `globalstate/GlobalConfigurationManagerImpl` | module command factories, `ensureComponentRunning`; `CONFIG` is registered from `postStart` | no module commands or component lifecycle here; the port registers `CONFIG` after the transport connects, as before |
+| `configuration` | scattered and biased settings and invalidation batch size gone; cache `aliases`; `isolationLevel` renamed; the key partitioner is set up from the hash settings | none of these settings is ported; no default of a ported setting changed |
+| `encoding` | identity comparisons of encoder classes; `ProtostreamTranscoder` clean-up | no transcoding here |
+| `persistence`, `marshall/persistence` | traced persistence manager; a stored entry without metadata keeps no times; `persistence.core.proto` is declared proto2 | there are no stores; the declared syntax is what `protostream::persistence` writes (vectors) |
+| `marshall/exts/CollectionExternalizer`, `MapExternalizer` | Java's immutable lists and maps are written as `ArrayList` and `HashMap` | the port sends no Java collections; decoding sees the same bytes as before |
+| `commons/marshall/ProtoStreamMarshaller` | collection elements are wrapped (`wrapCollectionElements`) | already what the port does (`protostream::wrapped::Elements::Wrapped`) |
+| `marshall/protostream/impl/SerializationContextRegistryImpl` | the common types are registered in every user context | a value crosses as the user marshaller's bytes (`UserValue`), and `protostream::types` has the types |
+
+## Upstream tests of the ported classes
+
+Re-read at 15.0.19: `AbstractClusterListenerTest` gains the three `testRemoveConverterEventRaised*` cases, ported.
+`StateTransferFunctionalTest#testStateTransferException` now blocks the rebalance to force its timeout; the port keeps
+delaying the state response, and asserts the same. The other changes to ported classes under `core` are test plumbing
+(interceptor registration, constructor arguments, Java syntax).
+
+## A cluster with Java members
+
+`make cluster` (`upstream-tools/cluster/cluster.py`, CI job `cluster`) runs one node of this crate and two
+Infinispan 15.0.19.Final nodes on a `REPL_SYNC` cache: writes of each are read on all, members of both kinds join,
+leave and are killed, coordinators included, and after every step all report one stable topology and hold every entry.

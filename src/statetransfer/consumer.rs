@@ -235,7 +235,7 @@ impl StateConsumer {
         }
         self.notify_end_of_state_transfer_if_needed();
 
-        // The rebalance (READ_OLD_WRITE_ALL/TRANSITORY) is completed through notifyEndOfStateTransferIfNeeded and
+        // The rebalance (READ_OLD_WRITE_ALL) is completed through notifyEndOfStateTransferIfNeeded and
         // STABLE does not have to be confirmed at all
         if matches!(topology.phase, Phase::ReadAllWriteAll | Phase::ReadNewWriteAll) {
             self.state_transfer_future.lock().unwrap().send_replace(true);
