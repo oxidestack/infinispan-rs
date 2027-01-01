@@ -43,7 +43,7 @@ const CONTAINER_MESSAGE: u32 = WireType::LengthDelimited.tag(30);
 pub const MAX_MISSING_ELEMENTS: usize = 65_536;
 
 /// How a wrapped message, enum or container names its type.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TypeRef<'a> {
     /// The `@ProtoTypeId`.
     Id(u32),

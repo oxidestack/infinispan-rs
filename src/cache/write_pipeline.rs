@@ -34,6 +34,7 @@ use crate::commands::object::{CacheObject, InternalCacheValue};
 use crate::commands::rpc::{CacheRpcCommand, CacheRpcPayload, ClusteredGet};
 use crate::commands::write::*;
 use crate::marshall::primitives::PrimitiveValue;
+use crate::marshall::schema::Schema;
 use crate::notify::cache_notifier::{CacheMode, CacheNotifier, ClusteringDependentLogic, CommandInfo, InvocationContext, ListenerFilters, NotifierConfig};
 use crate::notify::event::{Event, EventKind};
 use crate::notify::listener_registration::{ListenerAttrs, ListenerDefinition, ListenerMethod, NotifierError};
@@ -127,17 +128,26 @@ pub struct CacheConfig {
     pub await_initial_transfer: bool,
     /// `memory()`: unbounded by default; `maxCount` + REMOVE gives a `BoundedSegmentedDataContainer`.
     pub memory: MemoryConfig,
+    /// The application's types and shipped functions (`serialization().contextInitializers`, which Java holds for
+    /// the whole cache manager: share one between a node's caches). Empty by default.
+    pub schema: Arc<Schema>,
 }
 
 impl CacheConfig {
     /// The default configuration of the cache `name`.
     pub fn new(name: &str) -> Self {
-        Self { name: name.into(), num_segments: 256, lock_acquisition_timeout: DEFAULT_LOCK_ACQUISITION_TIMEOUT, remote_timeout: DEFAULT_REMOTE_TIMEOUT, state_transfer_timeout: crate::statetransfer::manager::DEFAULT_STATE_TRANSFER_TIMEOUT, state_chunk_size: crate::statetransfer::provider::DEFAULT_CHUNK_SIZE, await_initial_transfer: true, memory: MemoryConfig::UNBOUNDED }
+        Self { name: name.into(), num_segments: 256, lock_acquisition_timeout: DEFAULT_LOCK_ACQUISITION_TIMEOUT, remote_timeout: DEFAULT_REMOTE_TIMEOUT, state_transfer_timeout: crate::statetransfer::manager::DEFAULT_STATE_TRANSFER_TIMEOUT, state_chunk_size: crate::statetransfer::provider::DEFAULT_CHUNK_SIZE, await_initial_transfer: true, memory: MemoryConfig::UNBOUNDED, schema: Arc::default() }
     }
 
     /// `memory().maxCount(n)` (strategy REMOVE): at most `n` entries, chosen for eviction by W-TinyLFU.
     pub fn with_max_count(mut self, n: i64) -> Self {
         self.memory = MemoryConfig::max_count(n);
+        self
+    }
+
+    /// The application's schema.
+    pub fn with_schema(mut self, schema: Arc<Schema>) -> Self {
+        self.schema = schema;
         self
     }
 }
@@ -374,7 +384,14 @@ impl CacheEngine {
 
     /// The segment `key` maps to.
     pub fn segment_of(&self, key: &CacheObject) -> Result<i32, CacheError> {
-        Ok(self.partitioner.get_segment(&hash_key(key)?))
+        let hash = match key {
+            // a message's hash code is its class's, which the schema knows
+            CacheObject::User(u) => {
+                HashKey::JavaHashCode(self.cfg.schema.java_hash_code(u).map_err(|e| CacheError::Unsupported(e.to_string()))?)
+            }
+            other => hash_key(other)?,
+        };
+        Ok(self.partitioner.get_segment(&hash))
     }
 
     fn current_topology(&self) -> Result<CacheTopology, CacheError> {
@@ -633,7 +650,13 @@ impl CacheEngine {
 
     // ------------------------------------------------------------------ CallInterceptor
 
-    fn eq(a: &CacheObject, b: &CacheObject) -> bool {
+    fn eq(&self, a: &CacheObject, b: &CacheObject) -> bool {
+        if let (CacheObject::User(x), CacheObject::User(y)) = (a, b)
+            && !x.same_instance(y)
+            && let Some(equal) = self.cfg.schema.equals(x, y)
+        {
+            return equal;
+        }
         java_equals(a, b)
     }
 
@@ -695,7 +718,7 @@ impl CacheEngine {
                 let prev_entry = self.container.peek(&c.key);
                 let prev_meta = prev_entry.as_ref().and_then(|e| e.metadata);
                 let prev = prev_entry.map(|e| e.value);
-                if !c.value_matcher.matches(prev.as_ref(), &CacheObject::Null, &c.value, &Self::eq) {
+                if !c.value_matcher.matches(prev.as_ref(), &CacheObject::Null, &c.value, &|a, b| self.eq(a, b)) {
                     return Ok(fail(opt(&prev)));
                 }
                 // performPut: the previous value, except when retrying a putIfAbsent (expected: null)
@@ -719,7 +742,7 @@ impl CacheEngine {
                 let prev_entry = self.container.peek(&c.key);
                 let prev_meta = prev_entry.as_ref().and_then(|e| e.metadata);
                 let prev = prev_entry.map(|e| e.value);
-                if c.value_matcher.matches(prev.as_ref(), &c.old_value, &c.new_value, &Self::eq) {
+                if c.value_matcher.matches(prev.as_ref(), &c.old_value, &c.new_value, &|a, b| self.eq(a, b)) {
                     // notifyCacheEntryModified(..., expectedValue == null ? prevValue : expectedValue, ...)
                     let old = if c.old_value.is_null() { opt(&prev) } else { c.old_value.clone() };
                     let mutation = Mutation::Put {
@@ -748,13 +771,13 @@ impl CacheEngine {
                 let prev = prev_entry.map(|e| e.value);
                 let Some(prev) = prev else {
                     // nothing to remove
-                    return Ok(if c.value_matcher.matches(None, &c.value, &CacheObject::Null, &Self::eq) {
+                    return Ok(if c.value_matcher.matches(None, &c.value, &CacheObject::Null, &|a, b| self.eq(a, b)) {
                         Perform { value: if conditional { boolean(true) } else { CacheObject::Null }, successful: true, non_existent: true, mutation: None }
                     } else {
                         Perform { value: boolean(false), successful: false, non_existent: true, mutation: None }
                     });
                 };
-                if !c.value_matcher.matches(Some(&prev), &c.value, &CacheObject::Null, &Self::eq) {
+                if !c.value_matcher.matches(Some(&prev), &c.value, &CacheObject::Null, &|a, b| self.eq(a, b)) {
                     return Ok(fail(boolean(false)));
                 }
                 let response = if conditional {
@@ -773,7 +796,7 @@ impl CacheEngine {
                 if c.compute_if_present && prev.is_none() {
                     return Ok(fail(CacheObject::Null));
                 }
-                let new = c.function.function.apply(prev.as_ref()).map_err(|e| CacheError::Function(e.to_string()))?;
+                let new = c.function.function.apply(&self.cfg.schema, &c.key, prev.as_ref()).map_err(|e| CacheError::Function(e.to_string()))?;
                 match (prev, new) {
                     (None, None) => Ok(ok(CacheObject::Null, None)),
                     (Some(old), Some(new)) => Ok(ok(
@@ -801,7 +824,7 @@ impl CacheEngine {
                     return Ok(ok(boolean(true), None));
                 };
                 let matcher = cmd.value_matcher();
-                let value_matches = matcher.matches(Some(&e.value), &c.value, &CacheObject::Null, &Self::eq);
+                let value_matches = matcher.matches(Some(&e.value), &c.value, &CacheObject::Null, &|a, b| self.eq(a, b));
                 let lifespan = e.metadata.map(|m| m.lifespan_ms()).unwrap_or(-1);
                 let remove = match c.lifespan {
                     // a max idle expiration (lifespan null) skips the lifespan checks

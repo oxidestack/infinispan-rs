@@ -10,6 +10,7 @@ pub mod java_serial;
 pub mod lambda;
 pub mod marshall_util;
 pub mod primitives;
+pub mod schema;
 pub mod wrapped_message;
 
 pub use error::{Error, Result};

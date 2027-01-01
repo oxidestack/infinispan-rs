@@ -14,7 +14,9 @@ use crate::topology::wire::{ID_NULL, ObjectInput, ObjectOutput};
 
 const ID_UNKNOWN: u8 = 0x05;
 
-/// A user object as the persistence marshaller wrote it (a Java serialization stream).
+/// A user object as the user marshaller wrote it: a Java serialization stream under
+/// `JavaSerializationMarshaller`, a `WrappedMessage` under a ProtoStream one
+/// ([`UserValue::of`], [`Schema`](crate::marshall::schema::Schema)).
 ///
 /// An in-memory value keeps its allocation: [`UserValue::same_instance`] is Java's `==` for a value
 /// the local node handed out, while a value that crossed the wire is a fresh instance, exactly like a
@@ -24,11 +26,11 @@ const ID_UNKNOWN: u8 = 0x05;
 pub struct UserValue(Arc<Vec<u8>>);
 
 impl UserValue {
-    /// Wraps the Java serialization stream of a user object.
-    pub fn new(java_serialization_stream: Vec<u8>) -> Self {
-        Self(Arc::new(java_serialization_stream))
+    /// Wraps the user marshaller's bytes of an object.
+    pub fn new(marshalled: Vec<u8>) -> Self {
+        Self(Arc::new(marshalled))
     }
-    /// The Java serialization stream.
+    /// The user marshaller's bytes.
     pub fn bytes(&self) -> &[u8] {
         &self.0
     }
@@ -52,7 +54,7 @@ pub enum CacheObject {
     Null,
     /// A string, number, boolean or array of them.
     Primitive(PrimitiveValue),
-    /// Any other object, as its Java serialization stream.
+    /// Any other object, as the user marshaller wrote it.
     User(UserValue),
 }
 
@@ -80,8 +82,13 @@ impl ObjectOutput {
         match o {
             CacheObject::Null => self.write_null(),
             CacheObject::Primitive(p) => global::write_nullable(&mut self.w, &Value::Primitive(p.clone())),
-            CacheObject::User(u) => self.w.write_raw(&wrap_unknown(u.bytes())),
+            CacheObject::User(u) => self.write_user_value(u),
         }
+    }
+
+    /// `GlobalMarshaller.writeUnknown` of an object the user marshaller wrote.
+    pub fn write_user_value(&mut self, u: &UserValue) {
+        self.w.write_raw(&wrap_unknown(u.bytes()));
     }
 
     /// `UnsignedNumeric.writeUnsignedInt`: 7-bit groups, least significant first.

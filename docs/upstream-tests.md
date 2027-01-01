@@ -566,8 +566,8 @@ needs the sources: `git submodule update --init`.
 | `core/marshall/MarshalledValueSingleNodeTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |
 | `core/marshall/MarshalledValuesFineGrainedTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |
 | `core/marshall/MarshallerPickAfterCacheRestart` | in | not yet | user marshaller and schema registration |
-| `core/marshall/ProtostreamUserMarshallerTest` | in | not yet | user marshaller and schema registration |
-| `core/marshall/ServiceLoadSerializationContextInitializerTest` | in | not yet | user marshaller and schema registration |
+| `core/marshall/ProtostreamUserMarshallerTest` | in | adapted | user marshaller and schema registration |
+| `core/marshall/ServiceLoadSerializationContextInitializerTest` | in | adapted | user marshaller and schema registration |
 | `core/marshall/StoreAsBinaryConfigTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |
 | `core/marshall/TestObjectStreamMarshaller` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/marshall/VersionAwareMarshallerTest` | in | adapted | wire marshalling (GlobalMarshaller, externalizers, encodings) |
@@ -1252,7 +1252,7 @@ needs the sources: `git submodule update --init`.
 | `commons/jmx/TestMBeanServerLookup` | out | - | shared base or helper of other classes, no test method of its own |
 | `commons/logging/log4j/XmlConfigurationTest` | out | - | the event log and logging set-up |
 | `commons/marshall/JavaSerializationMarshallerTest` | in | adapted | wire marshalling (GlobalMarshaller, externalizers, encodings) |
-| `commons/marshall/ProtoStreamMarshallerTest` | in | not yet | user marshaller and schema registration |
+| `commons/marshall/ProtoStreamMarshallerTest` | in | adapted | user marshaller and schema registration |
 | `commons/marshall/ProtoStreamTypeIdsUniquenessTest` | in | not yet | ProtoStream codec |
 | `commons/stat/DefaultSimpleStatTest` | in | not yet | health and statistics |
 | `commons/time/ControlledTimeService` | out | - | shared base or helper of other classes, no test method of its own |

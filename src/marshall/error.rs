@@ -21,6 +21,8 @@ pub enum Error {
     /// A class name failed the deserialization allow-list check
     /// (`org.infinispan.commons.marshall.CheckedInputStream.resolveClass`).
     NotAllowed(String),
+    /// A ProtoStream type no schema registered, with the message of Java's `SerializationContext`.
+    UnknownType(String),
 }
 
 impl fmt::Display for Error {
@@ -32,6 +34,7 @@ impl fmt::Display for Error {
             Error::NotAllowed(class_name) => {
                 write!(f, "class '{class_name}' not in allowlist")
             }
+            Error::UnknownType(message) => f.write_str(message),
         }
     }
 }

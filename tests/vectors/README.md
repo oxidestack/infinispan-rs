@@ -42,6 +42,9 @@ the real `GlobalMarshaller` of a started (non-clustered) `DefaultCacheManager`, 
   Java serialization marshaller tests use.
 - `responses.hex` — `ExceptionResponse`s of every `ThrowableExternalizer` shape (causes and suppressed exceptions
   included), a `SuccessfulResponse` of each `InternalCacheValue` class and `UnsureResponse`.
+- `user_schema.hex` — an application schema (`upstream-tools/topology-vectors/src/main/java/gen/AppTypes.java`) under
+  the ProtoStream user marshaller: its objects, the `put` and `compute` commands that carry them and the values the
+  function leaves, `persistence.core.proto`'s types and the refusals of unregistered types (`gen/UserSchemaVectorGen.java`).
 - `murmur_hash3.hex` — `MurmurHash3` x64 128/64/32 over `byte[]`/`long[]`, `hash(int)`,
   `hash(String)` (UTF-16 code units, incl. lone surrogates) and `HashFunctionPartitioner.getSegment`
   with 256 and 7 segments.
