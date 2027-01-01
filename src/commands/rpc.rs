@@ -24,6 +24,19 @@ pub const STATE_TRANSFER_START_COMMAND_ID: u8 = 116;
 /// `StateTransferCancelCommand.COMMAND_ID`.
 pub const STATE_TRANSFER_CANCEL_COMMAND_ID: u8 = 117;
 
+/// `ByteString.MAX_LENGTH`: the longest cache name in UTF-8 bytes, since a command carries it behind one length byte.
+pub const MAX_CACHE_NAME_LEN: usize = 255;
+
+const CACHE_NAME_TOO_LONG: &str = "ByteString must be less than 256 bytes";
+
+/// `ByteString.fromString`, which a cache's start goes through: refuses a name no command could carry.
+pub fn check_cache_name(name: &str) -> Result<()> {
+    if name.len() > MAX_CACHE_NAME_LEN {
+        return Err(Error::Malformed(CACHE_NAME_TOO_LONG.into()));
+    }
+    Ok(())
+}
+
 /// `StateTransferStartCommand` / `StateTransferCancelCommand` (`commands/statetransfer/
 /// AbstractStateTransferCommand.java:55-68`): the segments, then the topology id.
 #[derive(Debug, Clone, PartialEq)]
@@ -118,6 +131,9 @@ impl CacheRpcCommand {
     }
 
     /// `marshaller.objectToBuffer(command)`.
+    ///
+    /// # Panics
+    /// If the cache name is longer than [`MAX_CACHE_NAME_LEN`]: [`check_cache_name`] refuses such a cache at its start.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut o = ObjectOutput::new();
         o.write_internal_header(ID_CACHE_RPC_COMMAND);
@@ -125,7 +141,8 @@ impl CacheRpcCommand {
         o.w.write_short(self.command_id() as i16);
         // ByteString.writeObject
         let name = self.cache_name.as_bytes();
-        o.w.write_byte(name.len() as i8);
+        let len = u8::try_from(name.len()).expect(CACHE_NAME_TOO_LONG);
+        o.w.write_unsigned_byte(len);
         o.w.write_raw(name);
         match &self.payload {
             CacheRpcPayload::Single(c) => c.write(&mut o),

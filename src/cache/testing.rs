@@ -15,7 +15,7 @@ use crate::statetransfer::lock::DistributionManager;
 use crate::statetransfer::manager::StateTransferManager;
 use crate::topology::testing::TransferHook;
 use crate::ch::address::Address;
-use crate::commands::rpc::CacheRpcCommand;
+use crate::commands::rpc::{CacheRpcCommand, check_cache_name};
 use crate::topology::cluster_cache_status::TopologyError;
 use crate::topology::cluster_topology_manager::TopologyConfig;
 use crate::topology::messages::Response;
@@ -264,6 +264,7 @@ impl ReplCluster {
         // The engine exists (and is reachable) before the cache joins, as upstream's components are wired
         // before `StateTransferManager.start` sends the join request: the joiner must be able to receive
         // state while its `getCache` is still waiting for the initial transfer.
+        check_cache_name(&cfg.name).map_err(|e| TopologyError(e.to_string()))?;
         let transport = Arc::new(MemTransport { net: self.net.clone(), idx, me: self.nodes.address(idx), cache: name.to_string() });
         let distribution = DistributionManager::new();
         let dist = distribution.clone();
