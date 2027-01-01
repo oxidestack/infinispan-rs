@@ -611,7 +611,12 @@ impl Invocation {
         let Some(converter) = &self.converter else { return event };
         let Some(event_type) = event_type_of(&event) else { return event };
         let new_value = converter.convert(&event.key, &event.old_value, event.old_metadata.as_ref(), &event.value, event.metadata.as_ref(), event_type);
-        with_value(event, new_value)
+        let mut event = with_value(event, new_value);
+        // `convertEventToRequestFormat` leaves the old value out when the converter does not want it
+        if !converter.include_old_value() {
+            event.old_value = CacheObject::Null;
+        }
+        event
     }
 }
 

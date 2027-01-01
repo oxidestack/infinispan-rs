@@ -139,6 +139,10 @@ impl CacheEventConverter for StringAppender {
         let life = |m: Option<&Metadata>| m.map(|m| m.lifespan_ms().to_string()).unwrap_or_else(|| "null".into());
         s(&format!("{}{}{}{}", show(old_value), life(old_metadata), show(new_value), life(new_metadata)))
     }
+
+    fn include_old_value(&self) -> bool {
+        false
+    }
 }
 
 /// `FilterConverter`: `filterAndConvert` is the only method that may be called.

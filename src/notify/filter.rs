@@ -51,6 +51,11 @@ pub trait CacheEventFilter: Send + Sync {
 pub trait CacheEventConverter: Send + Sync {
     /// The value the listener receives instead of the event's.
     fn convert(&self, key: &CacheObject, old_value: &CacheObject, old_metadata: Option<&Metadata>, new_value: &CacheObject, new_metadata: Option<&Metadata>, event_type: EventType) -> CacheObject;
+    /// `includeOldValue()`: whether the converted event still carries the old value. The converter receives it
+    /// either way. Not consulted for a [`CacheEventFilterConverter`], whose events keep it.
+    fn include_old_value(&self) -> bool {
+        true
+    }
 }
 
 /// `CacheEventFilterConverter.filterAndConvert(...)`: a null result drops the event. A listener

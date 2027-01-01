@@ -528,3 +528,37 @@ async fn a_cluster_listener_sees_only_its_own_cache() {
     c.cache(1, "expectations").put(&s("e"), &s("expectation")).await.unwrap();
     assert_eq!(1, on_expectations.len());
 }
+
+/// `testRemoveConverterEventRaised*`: `StringAppender` does not include the old value, so the removal carries none
+/// (`verifySimpleRemove(cache0, key, clusterListener, null)`).
+async fn remove_converter_event(listener_node: usize) {
+    let c = cluster().await;
+    let (cache0, listener_cache) = (c.cache(0, CACHE_NAME), c.cache(listener_node, CACHE_NAME));
+    let key = key_with_primary(&c, CACHE_NAME, 0);
+    // This event is ignored because no previous lifespan
+    put(&cache0, &key, "myOldValue", None).await;
+
+    let cl = listen_with(&listener_cache, converted(StringAppender));
+
+    cache0.remove(&key).await.unwrap();
+    let events = cl.events();
+    assert_eq!(1, events.len(), "{events:?}");
+    assert_eq!(EventKind::CacheEntryRemoved, events[0].get_type());
+    assert_eq!(key, events[0].key);
+    assert_eq!(CacheObject::Null, events[0].old_value);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_remove_converter_event_raised_backup_owner() {
+    remove_converter_event(1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_remove_converter_event_raised_non_owner() {
+    remove_converter_event(2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_remove_converter_event_raised_local_node() {
+    remove_converter_event(0).await;
+}
