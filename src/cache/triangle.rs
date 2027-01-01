@@ -106,7 +106,8 @@ impl TriangleOrderManager {
 
 struct Pending<E> {
     topology_id: i32,
-    backups: Vec<Address>,
+    /// The acks still awaited: a backup, and the segment for a write of many keys.
+    backups: Vec<(Address, Option<i32>)>,
     done: oneshot::Sender<Result<(), E>>,
 }
 
@@ -144,8 +145,9 @@ impl<E> Default for AckCollector<E> {
 }
 
 impl<E> AckCollector<E> {
-    /// `create`: the write `id` of `topology_id` waits for `backups`, none of which may mean it is done.
-    pub(crate) fn register(&self, id: i64, topology_id: i32, backups: Vec<Address>) -> AckWait<E> {
+    /// `create` and `createSegmentBasedCollector`: the write `id` of `topology_id` waits for an ack from each of
+    /// `backups`, of the segment where one is named; none of them means it is done.
+    pub(crate) fn register(&self, id: i64, topology_id: i32, backups: Vec<(Address, Option<i32>)>) -> AckWait<E> {
         let (done, receiver) = oneshot::channel();
         if backups.is_empty() {
             let _ = done.send(Ok(()));
@@ -155,11 +157,11 @@ impl<E> AckCollector<E> {
         AckWait { pending: self.pending.clone(), id, topology_id, done: receiver }
     }
 
-    /// `backupAck`: `from` applied the write; an ack of another topology is ignored.
-    pub(crate) fn ack(&self, id: i64, from: &Address, topology_id: i32) {
+    /// `backupAck`: `from` applied the write of `segment`; an ack of another topology is ignored.
+    pub(crate) fn ack(&self, id: i64, from: &Address, topology_id: i32, segment: i32) {
         let mut pending = self.pending.lock().unwrap();
         let Some(p) = pending.get_mut(&id).filter(|p| p.topology_id == topology_id) else { return };
-        p.backups.retain(|b| b != from);
+        p.backups.retain(|(b, s)| b != from || s.is_some_and(|s| s != segment));
         if p.backups.is_empty()
             && let Some(p) = pending.remove(&id)
         {
@@ -183,7 +185,7 @@ impl<E> AckCollector<E> {
         let done: Vec<i64> = pending
             .iter_mut()
             .filter_map(|(id, p)| {
-                p.backups.retain(|b| members.contains(b));
+                p.backups.retain(|(b, _)| members.contains(b));
                 p.backups.is_empty().then_some(*id)
             })
             .collect();
@@ -212,9 +214,9 @@ mod tests {
     #[test]
     fn a_write_is_done_when_every_backup_acked_in_its_topology_or_left() {
         let acks: AckCollector<()> = AckCollector::default();
-        let mut wait = acks.register(1, 3, vec![member(1), member(2)]);
-        acks.ack(1, &member(1), 2);
-        acks.ack(1, &member(1), 3);
+        let mut wait = acks.register(1, 3, vec![(member(1), None), (member(2), None)]);
+        acks.ack(1, &member(1), 2, 0);
+        acks.ack(1, &member(1), 3, 0);
         assert!(wait.done.try_recv().is_err());
         acks.members_changed(&[member(1)]);
         assert_eq!(wait.done.try_recv().unwrap(), Ok(()));
@@ -222,12 +224,23 @@ mod tests {
     }
 
     #[test]
+    fn a_write_of_many_keys_waits_for_every_segment_of_every_backup() {
+        let acks: AckCollector<()> = AckCollector::default();
+        let mut wait = acks.register(1, 3, vec![(member(1), Some(4)), (member(1), Some(5)), (member(2), Some(5))]);
+        acks.ack(1, &member(1), 3, 5);
+        acks.ack(1, &member(2), 3, 5);
+        assert!(wait.done.try_recv().is_err(), "segment 4 is not acked");
+        acks.ack(1, &member(1), 3, 4);
+        assert_eq!(wait.done.try_recv().unwrap(), Ok(()));
+    }
+
+    #[test]
     fn a_failure_ends_the_wait_and_a_dropped_wait_leaves_a_retry_alone() {
         let acks: AckCollector<u8> = AckCollector::default();
-        let mut first = acks.register(1, 3, vec![member(1)]);
+        let mut first = acks.register(1, 3, vec![(member(1), None)]);
         acks.fail(1, 3, 7);
         assert_eq!(first.done.try_recv().unwrap(), Err(7));
-        let retry = acks.register(1, 4, vec![member(1)]);
+        let retry = acks.register(1, 4, vec![(member(1), None)]);
         drop(first);
         assert_eq!(acks.len(), 1);
         drop(retry);

@@ -49,7 +49,8 @@ pub struct InternalCacheEntry {
     pub lifespan: i64,
     /// The max idle time in milliseconds; `-1` for none.
     pub max_idle: i64,
-    /// The entry's version, when it has one. It is read and written, not kept by the data container.
+    /// The entry's `PrivateMetadata`. It is read and written, not kept by the data container: 15.0.19 drops it too in a
+    /// cache without versioning or cross-site replication, the only caches this port has.
     pub internal_metadata: Option<PrivateMetadata>,
 }
 

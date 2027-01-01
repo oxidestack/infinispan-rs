@@ -279,6 +279,8 @@ pub trait ExecuteHook: Send + Sync {
     }
 }
 
+mod put_map;
+
 struct Distribution {
     topology_id: i32,
     primary: Address,
@@ -505,6 +507,10 @@ impl CacheEngine {
     /// Run a write command issued on this node and return its outcome. With `FAIL_SILENTLY` a write that
     /// fails returns nothing instead of the error (`InvocationContextInterceptor.rethrowException`).
     pub async fn execute(self: &Arc<Self>, mut cmd: WriteCommand) -> Result<Outcome, CacheError> {
+        if let WriteCommand::PutMap(map) = cmd {
+            self.execute_put_map(map).await?;
+            return Ok(Outcome { value: CacheObject::Null, successful: true });
+        }
         self.stamp_version(&mut cmd);
         let deadline = tokio::time::Instant::now() + self.cfg.remote_timeout;
         loop {
@@ -538,9 +544,8 @@ impl CacheEngine {
                     // next topology, the COMMAND_RETRY flag and the retry matcher (`:323-336`)
                     cmd.set_value_matcher(cmd.value_matcher().for_retry());
                     cmd.set_flags(cmd.flags() | flags::COMMAND_RETRY);
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                    if !self.wait_for_topology_after(topology.topology_id, deadline).await {
-                        return Self::failed(&cmd, CacheError::Timeout(format!("ISPN000476: Timed out waiting for topology {}", topology.topology_id + 1)));
+                    if let Err(e) = self.await_retry_topology(topology.topology_id, deadline).await {
+                        return Self::failed(&cmd, e);
                     }
                 }
                 Err(Attempt::Fail(e)) => return Self::failed(&cmd, e),
@@ -556,6 +561,16 @@ impl CacheEngine {
         }
         log::trace!("Write failed, failing silently: {error}");
         Ok(Outcome { value: CacheObject::Null, successful: false })
+    }
+
+    /// Before a retry: the topology after `id`, or the timeout.
+    async fn await_retry_topology(&self, id: i32, deadline: tokio::time::Instant) -> Result<(), CacheError> {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        if self.wait_for_topology_after(id, deadline).await {
+            Ok(())
+        } else {
+            Err(CacheError::Timeout(format!("ISPN000476: Timed out waiting for topology {}", id + 1)))
+        }
     }
 
     async fn wait_for_topology_after(&self, id: i32, deadline: tokio::time::Instant) -> bool {
@@ -605,7 +620,7 @@ impl CacheEngine {
     /// for the primary's answer and then, if the write took effect, for an ack of every backup owner (itself
     /// included, when it is one: it applies the write when the primary sends it).
     async fn forward_and_await_backups(&self, cmd: &WriteCommand, dist: &Distribution) -> Result<Outcome, Attempt> {
-        let backups = dist.write_owners.iter().filter(|o| **o != dist.primary).cloned().collect();
+        let backups = dist.write_owners.iter().filter(|o| **o != dist.primary).map(|o| (o.clone(), None)).collect();
         let id = cmd.invocation_id().expect("data write has an invocation id").id;
         let wait = self.acks.register(id, dist.topology_id, backups);
         // registered first, then the topology checked: a wait registered under a replaced topology would only time out
@@ -691,11 +706,11 @@ impl CacheEngine {
 
     /// `CacheTopologyUtil.checkTopology` (`util/CacheTopologyUtil.java:27-39`): a command stamped with
     /// another topology id than this node's current one is refused with `OutdatedTopologyException`.
-    fn check_topology_at_start(&self, cmd: &WriteCommand, current_id: i32) -> Result<(), Attempt> {
-        if cmd.has_any_flag(flags::SKIP_OWNERSHIP_CHECK | flags::CACHE_MODE_LOCAL) {
+    fn check_topology_at_start(&self, f: i64, topology_id: i32, current_id: i32) -> Result<(), Attempt> {
+        if f & (flags::SKIP_OWNERSHIP_CHECK | flags::CACHE_MODE_LOCAL) != 0 {
             return Ok(());
         }
-        if cmd.topology_id() >= 0 && cmd.topology_id() != current_id { Err(Attempt::Retry) } else { Ok(()) }
+        if topology_id >= 0 && topology_id != current_id { Err(Attempt::Retry) } else { Ok(()) }
     }
 
     /// `EntryWrappingInterceptor.checkTopology` (`:624-669`), run once the command was applied: when the
@@ -705,16 +720,17 @@ impl CacheEngine {
         if cmd.has_any_flag(flags::CACHE_MODE_LOCAL) {
             return Ok(());
         }
-        let Ok(now) = self.current_topology() else { return Ok(()) };
-        if cmd.topology_id() == -1 || now.topology_id == cmd.topology_id() {
-            return Ok(());
-        }
         let Some(segment) = cmd.segment() else { return Ok(()) };
-        let owners_added = match self.distribution(&now, segment) {
-            Ok(d) => !d.write_owners.iter().all(|o| start_owners.contains(o)),
-            Err(_) => false,
-        };
-        if owners_added { Err(Attempt::Retry) } else { Ok(()) }
+        if self.gained_owner(cmd.topology_id(), segment, start_owners) { Err(Attempt::Retry) } else { Ok(()) }
+    }
+
+    /// Whether `segment` has an owner that `start_owners`, of the topology `topology_id`, does not.
+    fn gained_owner(&self, topology_id: i32, segment: i32, start_owners: &[Address]) -> bool {
+        let Ok(now) = self.current_topology() else { return false };
+        if topology_id == -1 || now.topology_id == topology_id {
+            return false;
+        }
+        self.distribution(&now, segment).is_ok_and(|d| !d.write_owners.iter().all(|o| start_owners.contains(o)))
     }
 
     async fn run_hook(&self, cmd: &WriteCommand, origin_local: bool) {
@@ -725,13 +741,13 @@ impl CacheEngine {
     }
 
     async fn apply_on_primary(self: &Arc<Self>, mut cmd: WriteCommand, origin_local: bool, dist: &Distribution) -> Result<Outcome, Attempt> {
-        self.check_topology_at_start(&cmd, dist.topology_id)?;
+        self.check_topology_at_start(cmd.flags(), cmd.topology_id(), dist.topology_id)?;
         let key = cmd.key().expect("data write has a key").clone();
         let _guard = if cmd.has_any_flag(flags::SKIP_LOCKING) {
             None
         } else {
             let timeout = if cmd.has_any_flag(flags::ZERO_LOCK_ACQUISITION_TIMEOUT) { Duration::ZERO } else { self.cfg.lock_acquisition_timeout };
-            let requestor = cmd.invocation_id().map(|i| format!("CommandInvocation:{}:{}", i.address.as_ref().map(|a| format!("{a:?}")).unwrap_or_else(|| "local".into()), i.id)).unwrap_or_default();
+            let requestor = cmd.invocation_id().map(requestor).unwrap_or_default();
             Some(
                 self.locks
                     .lock(&key_bytes(&key), &display_key(&key), &requestor, timeout)
@@ -759,7 +775,10 @@ impl CacheEngine {
             let backups: Vec<Address> = dist.write_owners.iter().filter(|o| **o != dist.primary).cloned().collect();
             if !backups.is_empty() {
                 let segment = cmd.segment().expect("data write has a segment");
-                let wait = origin_local.then(|| self.acks.register(cmd.invocation_id().expect("data write has an invocation id").id, dist.topology_id, backups.clone()));
+                let wait = origin_local.then(|| {
+                    let acks = backups.iter().map(|b| (b.clone(), None)).collect();
+                    self.acks.register(cmd.invocation_id().expect("data write has an invocation id").id, dist.topology_id, acks)
+                });
                 self.send_to_backups(&cmd, segment, &backups)?;
                 if let Some(wait) = wait {
                     self.await_acks(wait).await?;
@@ -781,6 +800,11 @@ impl CacheEngine {
         if let Ok(t) = self.current_topology() {
             backup.set_topology_id(t.topology_id);
         }
+        self.invoke_backups(backup).await
+    }
+
+    /// A primary owner's copy of `backup` to every member, waited for.
+    async fn invoke_backups(&self, backup: WriteCommand) -> Result<(), Attempt> {
         let request = CacheRpcCommand::single(&self.cfg.name, backup).to_bytes();
         for (_, r) in self.transport.invoke_on_all(request, self.cfg.remote_timeout).await {
             match r {
@@ -866,6 +890,7 @@ impl CacheEngine {
     }
 
     fn perform_command(&self, cmd: &WriteCommand, loaded: Option<Option<Found>>) -> Result<Perform, CacheError> {
+        // a putAll is applied entry by entry (`put_map`), never here
         let ok = |value: CacheObject, mutation: Option<Mutation>| Perform { value, successful: true, non_existent: false, mutation };
         let fail = |value: CacheObject| Perform { value, successful: false, non_existent: false, mutation: None };
         let opt = |o: &Option<CacheObject>| o.clone().unwrap_or(CacheObject::Null);
@@ -1000,6 +1025,7 @@ impl CacheEngine {
                 if remove { Ok(ok(boolean(true), Some(removal(&e)))) } else { Ok(fail(boolean(false))) }
             }
             WriteCommand::Clear(_) => Ok(ok(CacheObject::Null, Some(Mutation::Clear { flags: cmd.flags() }))),
+            WriteCommand::PutMap(_) => Err(CacheError::Unsupported("a putAll has no single key".into())),
         }
     }
 
@@ -1162,6 +1188,9 @@ impl CacheEngine {
             self.clear_local(false, cmd.flags());
             return None;
         }
+        if let WriteCommand::PutMap(map) = &cmd {
+            return self.handle_remote_put_map(map, &topology).await;
+        }
         let dist = match self.distribution(&topology, cmd.segment().expect("segment")) {
             Ok(d) => d,
             Err(e) => return Some(exception_response(&e)),
@@ -1179,7 +1208,7 @@ impl CacheEngine {
         }
         let outcome = if dist.primary == me && !backup {
             self.apply_on_primary(cmd.clone(), false, &dist).await
-        } else if let Err(e) = self.check_topology_at_start(&cmd, dist.topology_id) {
+        } else if let Err(e) = self.check_topology_at_start(cmd.flags(), cmd.topology_id(), dist.topology_id) {
             Err(e)
         } else {
             // a backup applying the primary's command (or a node that was sent one it does not own)
@@ -1287,7 +1316,18 @@ impl CacheEngine {
         // `CacheTopologyUtil.checkTopology`: also a no-op backup of an old topology fails its originator's attempt
         let topology = self.current_topology().map_err(Attempt::Fail)?;
         let Some(cmd) = backup.to_command() else { return Ok(()) };
-        self.check_topology_at_start(&cmd, topology.topology_id)?;
+        self.check_topology_at_start(cmd.flags(), cmd.topology_id(), topology.topology_id)?;
+        if let WriteCommand::PutMap(map) = &cmd {
+            let me = self.address();
+            let mut entries = Vec::with_capacity(map.entries.len());
+            for (key, value) in &map.entries {
+                let segment = self.segment_of(key).map_err(Attempt::Fail)?;
+                if self.distribution(&topology, segment).map_err(Attempt::Fail)?.write_owners.contains(&me) {
+                    entries.push((segment, key.clone(), value.clone()));
+                }
+            }
+            return self.apply_backup_entries(map, entries, &topology).await;
+        }
         let segment = cmd.segment().expect("data write has a segment");
         let dist = self.distribution(&topology, segment).map_err(Attempt::Fail)?;
         let me = self.address();
@@ -1316,7 +1356,7 @@ impl CacheEngine {
     /// `BackupAckCommand.ack` / `ExceptionAckCommand.ack`.
     fn handle_ack(&self, from: &Address, ack: Ack) {
         match ack.result {
-            AckResult::Applied { .. } => self.acks.ack(ack.id, from, ack.topology_id),
+            AckResult::Applied { segment } => self.acks.ack(ack.id, from, ack.topology_id, segment),
             AckResult::Failed(t) => {
                 let failure = match t.kind {
                     ExceptionKind::OutdatedTopology { .. } | ExceptionKind::SuspectException => Attempt::Retry,
@@ -1507,6 +1547,11 @@ impl CacheEngine {
         let _ = ObjectInput::new(request);
         CacheRpcCommand::from_bytes(request).ok()
     }
+}
+
+/// The lock owner a command's invocation id names.
+fn requestor(id: &CommandInvocationId) -> String {
+    format!("CommandInvocation:{}:{}", id.address.as_ref().map(|a| format!("{a:?}")).unwrap_or_else(|| "local".into()), id.id)
 }
 
 /// An entry as a `ClusteredGetCommand` answers with it.

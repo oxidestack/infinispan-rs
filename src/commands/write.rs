@@ -1,4 +1,4 @@
-//! The six data-write commands (the five of the cache API and `RemoveExpiredCommand`), with `ReplicableCommandExternalizer`'s framing
+//! The seven data-write commands (the six of the cache API and `RemoveExpiredCommand`), with `ReplicableCommandExternalizer`'s framing
 //! (`marshall/exts/ReplicableCommandExternalizer.java:78-99`): `ID_INTERNAL`, externalizer id 31, a
 //! core-command byte, the `short` command id, `writeTo`'s fields, then the `int` topology id every
 //! `TopologyAffectedCommand` appends. Field orders are `PutKeyValueCommand.java:83-94`,
@@ -18,6 +18,8 @@ use crate::topology::wire::{ID_NULL, ObjectInput, ObjectOutput};
 
 /// The externalizer id of `ReplicableCommandExternalizer`, which frames every command.
 pub const ID_REPLICABLE_COMMAND: u8 = 31;
+/// `PutMapCommand.COMMAND_ID`.
+pub const PUT_MAP_COMMAND_ID: u8 = 9;
 /// `ClearCommand.COMMAND_ID`.
 pub const CLEAR_COMMAND_ID: u8 = 5;
 /// `PutKeyValueCommand.COMMAND_ID`.
@@ -324,6 +326,26 @@ pub struct Clear {
     pub topology_id: i32,
 }
 
+/// `PutMapCommand` (`commands/write/PutMapCommand.java`): the entries of a `putAll` that one primary owner, or the
+/// backups of one segment, are to write.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PutMap {
+    /// The keys and values, in the order they were written.
+    pub entries: Vec<(CacheObject, CacheObject)>,
+    /// The expiration and version of every entry.
+    pub metadata: Option<Metadata>,
+    /// Whether a primary owner sent it to a backup owner.
+    pub forwarded: bool,
+    /// `Flag` bits, the [`flags`] constants.
+    pub flags: i64,
+    /// Identifies the command, so a retry is recognised.
+    pub invocation_id: CommandInvocationId,
+    /// The topology the command was sent in; a node in a newer one asks for a retry.
+    pub topology_id: i32,
+    /// `internalMetadataMap`: empty from an originator, a `null` per key from a primary owner.
+    pub internal_metadata: Vec<(CacheObject, Option<PrivateMetadata>)>,
+}
+
 /// One of the data-write commands, as the dispatcher sends and receives them.
 #[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)] // short-lived value, never stored in bulk
@@ -340,6 +362,8 @@ pub enum WriteCommand {
     RemoveExpired(RemoveExpired),
     /// `ClearCommand`.
     Clear(Clear),
+    /// `PutMapCommand`, the one write of many keys: it has no single key or segment.
+    PutMap(PutMap),
 }
 
 impl WriteCommand {
@@ -352,6 +376,7 @@ impl WriteCommand {
             Self::Remove(_) => REMOVE_COMMAND_ID,
             Self::RemoveExpired(_) => REMOVE_EXPIRED_COMMAND_ID,
             Self::Clear(_) => CLEAR_COMMAND_ID,
+            Self::PutMap(_) => PUT_MAP_COMMAND_ID,
         }
     }
 
@@ -364,6 +389,7 @@ impl WriteCommand {
             Self::Remove(c) => c.flags,
             Self::RemoveExpired(c) => c.flags,
             Self::Clear(c) => c.flags,
+            Self::PutMap(c) => c.flags,
         }
     }
 
@@ -376,6 +402,7 @@ impl WriteCommand {
             Self::Remove(c) => c.flags = f,
             Self::RemoveExpired(c) => c.flags = f,
             Self::Clear(c) => c.flags = f,
+            Self::PutMap(c) => c.flags = f,
         }
     }
 
@@ -393,6 +420,7 @@ impl WriteCommand {
             Self::Remove(c) => c.topology_id,
             Self::RemoveExpired(c) => c.topology_id,
             Self::Clear(c) => c.topology_id,
+            Self::PutMap(c) => c.topology_id,
         }
     }
 
@@ -405,10 +433,11 @@ impl WriteCommand {
             Self::Remove(c) => c.topology_id = t,
             Self::RemoveExpired(c) => c.topology_id = t,
             Self::Clear(c) => c.topology_id = t,
+            Self::PutMap(c) => c.topology_id = t,
         }
     }
 
-    /// `SegmentSpecificCommand.getSegment` (a `ClearCommand` has none).
+    /// `SegmentSpecificCommand.getSegment` (a `ClearCommand` and a `PutMapCommand` have none).
     pub fn segment(&self) -> Option<i32> {
         match self {
             Self::Put(c) => Some(c.segment),
@@ -416,11 +445,11 @@ impl WriteCommand {
             Self::Replace(c) => Some(c.segment),
             Self::Remove(c) => Some(c.segment),
             Self::RemoveExpired(c) => Some(c.segment),
-            Self::Clear(_) => None,
+            Self::Clear(_) | Self::PutMap(_) => None,
         }
     }
 
-    /// The key written; `None` for a clear.
+    /// The key written; `None` for a clear and a `putAll`.
     pub fn key(&self) -> Option<&CacheObject> {
         match self {
             Self::Put(c) => Some(&c.key),
@@ -428,7 +457,7 @@ impl WriteCommand {
             Self::Replace(c) => Some(&c.key),
             Self::Remove(c) => Some(&c.key),
             Self::RemoveExpired(c) => Some(&c.key),
-            Self::Clear(_) => None,
+            Self::Clear(_) | Self::PutMap(_) => None,
         }
     }
 
@@ -441,7 +470,7 @@ impl WriteCommand {
             // RemoveExpiredCommand's constructor fixes it and the externalizer never writes it
             Self::RemoveExpired(_) => ValueMatcher::MatchExpectedOrNull,
             // ComputeCommand.getValueMatcher / ClearCommand.getValueMatcher
-            Self::Compute(_) | Self::Clear(_) => ValueMatcher::MatchAlways,
+            Self::Compute(_) | Self::Clear(_) | Self::PutMap(_) => ValueMatcher::MatchAlways,
         }
     }
 
@@ -451,7 +480,7 @@ impl WriteCommand {
             Self::Put(c) => c.value_matcher = m,
             Self::Replace(c) => c.value_matcher = m,
             Self::Remove(c) => c.value_matcher = m,
-            Self::Compute(_) | Self::Clear(_) | Self::RemoveExpired(_) => {}
+            Self::Compute(_) | Self::Clear(_) | Self::RemoveExpired(_) | Self::PutMap(_) => {}
         }
     }
 
@@ -464,7 +493,7 @@ impl WriteCommand {
             Self::Remove(c) => !c.value.is_null(),
             // RemoveExpiredCommand.isConditional
             Self::RemoveExpired(_) => true,
-            Self::Clear(_) => false,
+            Self::Clear(_) | Self::PutMap(_) => false,
         }
     }
 
@@ -478,6 +507,7 @@ impl WriteCommand {
             Self::Compute(c) => c.flags & flags::IGNORE_RETURN_VALUES == 0,
             Self::Remove(c) => c.flags & flags::IGNORE_RETURN_VALUES == 0,
             Self::RemoveExpired(c) => c.flags & flags::IGNORE_RETURN_VALUES == 0,
+            Self::PutMap(c) => c.flags & flags::IGNORE_RETURN_VALUES == 0,
         }
     }
 
@@ -489,6 +519,7 @@ impl WriteCommand {
             Self::Replace(c) => Some(&c.invocation_id),
             Self::Remove(c) => Some(&c.invocation_id),
             Self::RemoveExpired(c) => Some(&c.invocation_id),
+            Self::PutMap(c) => Some(&c.invocation_id),
             Self::Clear(_) => None,
         }
     }
@@ -570,6 +601,15 @@ impl WriteCommand {
                 o.w.write_long(flags::without_remotable(c.flags));
                 o.w.write_int(c.topology_id);
             }
+            Self::PutMap(c) => {
+                o.write_map(&c.entries);
+                o.write_metadata(c.metadata.as_ref());
+                o.w.write_boolean(c.forwarded);
+                o.w.write_long(flags::without_remotable(c.flags));
+                o.write_invocation_id(&c.invocation_id);
+                o.write_internal_metadata_map(&c.internal_metadata);
+                o.w.write_int(c.topology_id);
+            }
         }
     }
 
@@ -643,6 +683,16 @@ impl WriteCommand {
                 let internal_metadata = i.read_private_metadata()?;
                 let topology_id = i.r.read_int()?;
                 Self::RemoveExpired(RemoveExpired { key, value, lifespan, max_idle, segment, flags, invocation_id, topology_id, internal_metadata })
+            }
+            PUT_MAP_COMMAND_ID => {
+                let entries = i.read_map()?;
+                let metadata = i.read_metadata()?;
+                let forwarded = i.r.read_boolean()?;
+                let flags = i.r.read_long()?;
+                let invocation_id = i.read_invocation_id()?;
+                let internal_metadata = i.read_internal_metadata_map()?;
+                let topology_id = i.r.read_int()?;
+                Self::PutMap(PutMap { entries, metadata, forwarded, flags, invocation_id, topology_id, internal_metadata })
             }
             CLEAR_COMMAND_ID => {
                 let flags = i.r.read_long()?;

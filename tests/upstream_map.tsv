@@ -555,7 +555,12 @@ dist_write_path::one_owner_keeps_one_copy_and_every_node_reads_and_writes_it	own
 dist_write_path::joins_and_leaves_lose_no_entry	own	-	-
 dist_write_path::a_node_with_no_capacity_owns_nothing_and_reads_and_writes_everything	own	-	-
 dist_write_path::a_grouped_key_is_on_its_groups_owners	own	-	-
+dist_write_path::put_all_writes_every_entry_on_its_owners	own	-	-
+dist_write_path::put_all_writes_every_entry_of_a_replicated_cache_on_every_node	own	-	-
+dist_write_path::a_put_all_waits_for_the_ack_of_every_segment	own	-	-
 dist_triangle_wire::acks	own	-	-
 dist_triangle_wire::backup_writes_of_every_single_key_operation	own	-	-
+dist_triangle_wire::put_map_commands_and_their_answer	own	-	-
 lib::cache::triangle::tests::a_write_is_done_when_every_backup_acked_in_its_topology_or_left	own	-	-
 lib::cache::triangle::tests::a_failure_ends_the_wait_and_a_dropped_wait_leaves_a_retry_alone	own	-	-
+lib::cache::triangle::tests::a_write_of_many_keys_waits_for_every_segment_of_every_backup	own	-	-

@@ -5,7 +5,9 @@
 use infinispan::commands::object::CacheObject;
 use infinispan::commands::rpc::{CacheRpcCommand, CacheRpcPayload};
 use infinispan::commands::triangle::{Ack, AckResult, BackupOperation, BackupWrite};
-use infinispan::topology::messages::ExceptionKind;
+use infinispan::commands::write::WriteCommand;
+use infinispan::topology::messages::{ExceptionKind, Response, ResponseValue};
+use infinispan::topology::wire::{ObjectInput, ObjectOutput};
 
 #[allow(dead_code)]
 mod common_dist;
@@ -62,4 +64,32 @@ fn acks() {
         assert!(matches!(ack(name).result, AckResult::Failed(ref t) if t.kind == kind), "{name}");
     }
     assert!(matches!(ack("exception_ack:timeout").result, AckResult::Failed(ref t) if t.message.as_deref() == Some("slow")));
+}
+
+#[test]
+fn put_map_commands_and_their_answer() {
+    let entries = |map: &[(CacheObject, CacheObject)]| {
+        let mut keys: Vec<&str> = map.iter().filter_map(|(k, _)| k.as_str()).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["k", "k2"]);
+    };
+    for (name, forwarded) in [("put_map", false), ("put_map:forwarded", true)] {
+        let CacheRpcPayload::Single(WriteCommand::PutMap(c)) = read(name).payload else { panic!("{name}") };
+        entries(&c.entries);
+        assert_eq!((c.invocation_id.id, c.topology_id, c.forwarded), (42, 7, forwarded), "{name}");
+    }
+    let BackupOperation::PutMap { entries: written, internal_metadata, .. } = backup("put_map_backup").operation else { panic!("put_map_backup") };
+    entries(&written);
+    assert_eq!(internal_metadata.len(), 2);
+
+    let line = vector_lines("dist_triangle.hex").into_iter().find(|l| l[0] == "put_map:response").unwrap();
+    let bytes = hex(&line[1]);
+    let response = ObjectInput::new(&bytes).read_response().unwrap();
+    let Response::Successful(Some(ref value)) = response else { panic!("{response:?}") };
+    let ResponseValue::Map(ref previous) = **value else { panic!("{response:?}") };
+    assert!(previous.contains(&(CacheObject::string("k"), CacheObject::string("old"))));
+    assert!(previous.contains(&(CacheObject::string("k2"), CacheObject::Null)));
+    let mut written = ObjectOutput::new();
+    written.write_response(&response);
+    assert_eq!(written.into_bytes(), bytes);
 }

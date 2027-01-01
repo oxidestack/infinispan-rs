@@ -10,6 +10,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::container::key_bytes;
 use super::write_pipeline::{CacheEngine, CacheError, EntryListener, Outcome};
 use crate::ch::address::Address;
 use crate::commands::compute_function::BiFunctionMapper;
@@ -119,6 +120,39 @@ impl Cache {
             }))
             .await?;
         Ok(self.visible(o.value))
+    }
+
+    /// `putAll(map)`: stores every entry; of a key given twice the last value counts. The previous values are not
+    /// asked for (`CacheImpl.putAll` adds `IGNORE_RETURN_VALUES`).
+    pub async fn put_all(&self, entries: &[(CacheObject, CacheObject)]) -> Result<(), CacheError> {
+        self.put_map(entries, flags::IGNORE_RETURN_VALUES).await.map(|_| ())
+    }
+
+    /// `getAndPutAll(map)`: as [`Self::put_all`], returning the keys that had a value, with it.
+    pub async fn get_and_put_all(&self, entries: &[(CacheObject, CacheObject)]) -> Result<Vec<(CacheObject, CacheObject)>, CacheError> {
+        let mut previous = self.put_map(entries, 0).await?;
+        previous.retain(|(_, value)| !value.is_null());
+        Ok(previous)
+    }
+
+    async fn put_map(&self, entries: &[(CacheObject, CacheObject)], extra: i64) -> Result<Vec<(CacheObject, CacheObject)>, CacheError> {
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut seen = std::collections::HashSet::with_capacity(entries.len());
+        let mut last: Vec<(CacheObject, CacheObject)> = entries.iter().rev().filter(|(key, _)| seen.insert(key_bytes(key))).cloned().collect();
+        last.reverse();
+        self.engine
+            .execute_put_map(PutMap {
+                entries: last,
+                metadata: Some(Metadata::DEFAULT),
+                forwarded: false,
+                flags: self.flags | extra,
+                invocation_id: self.id(),
+                topology_id: -1,
+                internal_metadata: Vec::new(),
+            })
+            .await
     }
 
     /// `putIfAbsent`: the existing value, or `None` when the value was stored.

@@ -7,11 +7,14 @@ import java.util.function.BiFunction;
 import org.infinispan.commands.CommandInvocationId;
 import org.infinispan.commands.triangle.BackupNoopCommand;
 import org.infinispan.commands.triangle.BackupWriteCommand;
+import org.infinispan.commands.triangle.PutMapBackupWriteCommand;
+import org.infinispan.commands.remote.SingleRpcCommand;
 import org.infinispan.commands.triangle.SingleKeyBackupWriteCommand;
 import org.infinispan.commands.write.BackupMultiKeyAckCommand;
 import org.infinispan.commands.write.ComputeCommand;
 import org.infinispan.commands.write.ExceptionAckCommand;
 import org.infinispan.commands.write.PutKeyValueCommand;
+import org.infinispan.commands.write.PutMapCommand;
 import org.infinispan.commands.write.RemoveCommand;
 import org.infinispan.commands.write.ReplaceCommand;
 import org.infinispan.commons.CacheException;
@@ -24,7 +27,7 @@ import org.infinispan.util.ByteString;
 
 /**
  * tests/vectors/dist_triangle.hex: `name TAB hex`, the commands of the triangle write path as the real GlobalMarshaller
- * writes them: the backup forms of every single-key write, the no-op backup and the two acks. Every command has the
+ * writes them: the backup forms of every single-key write, the no-op backup and the two acks, and the forms of {@code putAll}. Every command has the
  * originator {@code Marshal.member(1)}, invocation id 42, topology 7, segment 3 and sequence 5.
  */
 public class TriangleVectorGen {
@@ -100,6 +103,26 @@ public class TriangleVectorGen {
          BackupNoopCommand noop = new BackupNoopCommand(CACHE);
          noop.setWriteCommand(new PutKeyValueCommand("k", "v", false, false, plain, 3, 0L, id));
          emit(out, m, "noop", noop);
+
+         // putAll: the command an originator sends a primary owner, the primary's forwarded copy, the backup form of a
+         // segment and the previous values a primary answers with
+         java.util.Map<Object, Object> two = new java.util.LinkedHashMap<>();
+         two.put("k", "v");
+         two.put("k2", "v2");
+         PutMapCommand putMap = new PutMapCommand(two, plain, flags, id);
+         putMap.setTopologyId(7);
+         out.println("put_map\t" + m.hex(new SingleRpcCommand(CACHE, putMap)));
+         putMap = new PutMapCommand(two, mortal, 0L, id);
+         putMap.setTopologyId(7);
+         putMap.setForwarded(true);
+         out.println("put_map:forwarded\t" + m.hex(new SingleRpcCommand(CACHE, putMap)));
+         PutMapBackupWriteCommand putMapBackup = new PutMapBackupWriteCommand(CACHE);
+         putMapBackup.setPutMapCommand(new PutMapCommand(two, plain, 0L, id), two.keySet());
+         emit(out, m, "put_map_backup", putMapBackup);
+         java.util.HashMap<Object, Object> previous = new java.util.HashMap<>();
+         previous.put("k", "old");
+         previous.put("k2", null);
+         out.println("put_map:response\t" + m.hex(org.infinispan.remoting.responses.SuccessfulResponse.create(previous)));
 
          out.println("ack\t" + m.hex(new BackupMultiKeyAckCommand(CACHE, 42L, 3, 7)));
          out.println("exception_ack:timeout\t" + m.hex(new ExceptionAckCommand(CACHE, 42L, new TimeoutException("slow"), 7)));

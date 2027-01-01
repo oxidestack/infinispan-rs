@@ -229,6 +229,7 @@ impl CacheRpcCommand {
                 WriteCommand::Remove(c) => add(&mut out, &[&c.key, &c.value]),
                 WriteCommand::RemoveExpired(c) => add(&mut out, &[&c.key, &c.value]),
                 WriteCommand::Clear(_) => {}
+                WriteCommand::PutMap(c) => out.extend(entry_values(&c.entries)),
             },
             CacheRpcPayload::ClusteredGet(g) => add(&mut out, &[&g.key]),
             CacheRpcPayload::StateResponse(s) => {
@@ -243,6 +244,7 @@ impl CacheRpcCommand {
                     add(&mut out, &[key]);
                     out.push(&function.function);
                 }
+                BackupOperation::PutMap { entries, .. } => out.extend(entry_values(entries)),
                 BackupOperation::Noop => {}
             },
             CacheRpcPayload::StateStart(_) | CacheRpcPayload::StateCancel(_) | CacheRpcPayload::Ack(_) => {}
@@ -281,9 +283,17 @@ impl CacheRpcCommand {
                 let topology_id = i.r.read_int()?;
                 CacheRpcPayload::StateResponse(StateResponse { topology_id, chunks, apply_state })
             }
-            triangle::SINGLE_KEY_BACKUP_WRITE_COMMAND_ID | triangle::BACKUP_NOOP_COMMAND_ID => CacheRpcPayload::BackupWrite(BackupWrite::read(&mut i, id)?),
+            triangle::SINGLE_KEY_BACKUP_WRITE_COMMAND_ID | triangle::PUT_MAP_BACKUP_WRITE_COMMAND_ID | triangle::BACKUP_NOOP_COMMAND_ID => CacheRpcPayload::BackupWrite(BackupWrite::read(&mut i, id)?),
             other => return Err(Error::UnknownTag { what: "cache rpc command id", value: other as i64 }),
         };
         Ok(Self { cache_name, payload })
     }
+}
+
+/// The user objects among the keys and values of a `putAll`.
+fn entry_values(entries: &[(CacheObject, CacheObject)]) -> impl Iterator<Item = &UserValue> {
+    entries.iter().flat_map(|(key, value)| [key, value]).filter_map(|o| match o {
+        CacheObject::User(u) => Some(u),
+        _ => None,
+    })
 }

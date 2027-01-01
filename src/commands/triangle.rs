@@ -4,8 +4,8 @@
 //! (`marshall/exts/TriangleAckExternalizer.java`: externalizer 114, the command id, the cache name, the fields).
 //! None of them is answered. The vectors in `tests/vectors/dist_triangle.hex` pin the bytes.
 //!
-//! Only the single-key backup of the commands this port has is here: `COMPUTE_IF_ABSENT`, the functional and the
-//! multi-key forms are refused as unknown.
+//! Only the backups of the commands this port has are here: `COMPUTE_IF_ABSENT` and the functional forms are refused
+//! as unknown.
 
 use super::compute_function::BiFunctionMapper;
 use super::metadata::Metadata;
@@ -19,6 +19,8 @@ use crate::topology::wire::{ObjectInput, ObjectOutput};
 
 /// `SingleKeyBackupWriteCommand.COMMAND_ID`.
 pub const SINGLE_KEY_BACKUP_WRITE_COMMAND_ID: u8 = 76;
+/// `PutMapBackupWriteCommand.COMMAND_ID`.
+pub const PUT_MAP_BACKUP_WRITE_COMMAND_ID: u8 = 78;
 /// `BackupNoopCommand.COMMAND_ID`.
 pub const BACKUP_NOOP_COMMAND_ID: u8 = 81;
 /// `BackupMultiKeyAckCommand.COMMAND_ID`.
@@ -41,6 +43,8 @@ pub enum BackupOperation {
     RemoveExpired { key: CacheObject, value: CacheObject, internal_metadata: Option<PrivateMetadata> },
     /// `REPLACE`.
     Replace { key: CacheObject, value: CacheObject, metadata: Option<Metadata>, internal_metadata: Option<PrivateMetadata> },
+    /// `PutMapBackupWriteCommand`: the entries of one segment of a `putAll`.
+    PutMap { entries: Vec<(CacheObject, CacheObject)>, metadata: Option<Metadata>, internal_metadata: Vec<(CacheObject, Option<PrivateMetadata>)> },
     /// `COMPUTE` or `COMPUTE_IF_PRESENT`: the backup runs the function itself.
     Compute { key: CacheObject, function: BiFunctionMapper, if_present: bool, metadata: Option<Metadata>, internal_metadata: Option<PrivateMetadata> },
 }
@@ -63,8 +67,21 @@ pub struct BackupWrite {
 }
 
 impl BackupWrite {
-    /// `TriangleFunctionsUtil.backupFrom`: the backup form of `command` at `sequence`; `None` for a clear, which is
-    /// broadcast by its originator.
+    /// `PutMapBackupWriteCommand`: the backup form of `command`'s entries `entries`, all of `segment`.
+    pub fn from_put_map(command: &PutMap, segment: i32, sequence: i64, entries: Vec<(CacheObject, CacheObject)>) -> Self {
+        let internal_metadata = entries.iter().map(|(key, _)| (key.clone(), None)).collect();
+        Self {
+            invocation_id: command.invocation_id.clone(),
+            topology_id: command.topology_id,
+            flags: command.flags,
+            sequence,
+            segment,
+            operation: BackupOperation::PutMap { entries, metadata: command.metadata, internal_metadata },
+        }
+    }
+
+    /// `TriangleFunctionsUtil.backupFrom`: the backup form of the single-key `command` at `sequence`; `None` for a clear,
+    /// which is broadcast by its originator, and for a `putAll` ([`Self::from_put_map`]).
     pub fn from_command(command: &WriteCommand, sequence: i64) -> Option<Self> {
         let operation = match command {
             WriteCommand::Put(c) => BackupOperation::Write { key: c.key.clone(), value: c.value.clone(), metadata: c.metadata, internal_metadata: c.internal_metadata },
@@ -72,7 +89,7 @@ impl BackupWrite {
             WriteCommand::RemoveExpired(c) => BackupOperation::RemoveExpired { key: c.key.clone(), value: c.value.clone(), internal_metadata: c.internal_metadata },
             WriteCommand::Replace(c) => BackupOperation::Replace { key: c.key.clone(), value: c.new_value.clone(), metadata: c.metadata, internal_metadata: c.internal_metadata },
             WriteCommand::Compute(c) => BackupOperation::Compute { key: c.key.clone(), function: c.function.clone(), if_present: c.compute_if_present, metadata: c.metadata, internal_metadata: c.internal_metadata },
-            WriteCommand::Clear(_) => return None,
+            WriteCommand::Clear(_) | WriteCommand::PutMap(_) => return None,
         };
         Some(Self {
             invocation_id: command.invocation_id()?.clone(),
@@ -92,6 +109,10 @@ impl BackupWrite {
         let invocation_id = self.invocation_id.clone();
         Some(match &self.operation {
             BackupOperation::Noop => return None,
+            BackupOperation::PutMap { entries, metadata, internal_metadata } => WriteCommand::PutMap(PutMap {
+                entries: entries.clone(), metadata: *metadata, forwarded: true, flags, invocation_id, topology_id,
+                internal_metadata: internal_metadata.clone(),
+            }),
             BackupOperation::Write { key, value, metadata, internal_metadata } => WriteCommand::Put(PutKeyValue {
                 key: key.clone(), value: value.clone(), segment, metadata: *metadata, value_matcher: ValueMatcher::MatchAlways,
                 invocation_id, flags, put_if_absent: false, return_entry: false, topology_id, internal_metadata: *internal_metadata,
@@ -118,6 +139,7 @@ impl BackupWrite {
     pub(crate) fn command_id(&self) -> u8 {
         match self.operation {
             BackupOperation::Noop => BACKUP_NOOP_COMMAND_ID,
+            BackupOperation::PutMap { .. } => PUT_MAP_BACKUP_WRITE_COMMAND_ID,
             _ => SINGLE_KEY_BACKUP_WRITE_COMMAND_ID,
         }
     }
@@ -131,6 +153,12 @@ impl BackupWrite {
         o.w.write_int(self.segment);
         let (ordinal, key, internal) = match &self.operation {
             BackupOperation::Noop => return,
+            BackupOperation::PutMap { entries, metadata, internal_metadata } => {
+                o.write_map(entries);
+                o.write_metadata(metadata.as_ref());
+                o.write_internal_metadata_map(internal_metadata);
+                return;
+            }
             BackupOperation::Write { key, internal_metadata, .. } => (0, key, internal_metadata),
             BackupOperation::Remove { key, internal_metadata } => (1, key, internal_metadata),
             BackupOperation::RemoveExpired { key, internal_metadata, .. } => (2, key, internal_metadata),
@@ -150,7 +178,7 @@ impl BackupWrite {
                 o.write_bi_function_mapper(function);
             }
             BackupOperation::RemoveExpired { value, .. } => o.write_cache_object(value),
-            BackupOperation::Noop | BackupOperation::Remove { .. } => {}
+            BackupOperation::Noop | BackupOperation::Remove { .. } | BackupOperation::PutMap { .. } => {}
         }
     }
 
@@ -162,6 +190,10 @@ impl BackupWrite {
         let segment = i.r.read_int()?;
         let operation = if command_id == BACKUP_NOOP_COMMAND_ID {
             BackupOperation::Noop
+        } else if command_id == PUT_MAP_BACKUP_WRITE_COMMAND_ID {
+            let entries = i.read_map()?;
+            let metadata = i.read_metadata()?;
+            BackupOperation::PutMap { entries, metadata, internal_metadata: i.read_internal_metadata_map()? }
         } else {
             let ordinal = unmarshall_enum_ordinal(&mut i.r)?.ok_or_else(|| Error::Malformed("null backup operation".into()))?;
             if ordinal > 5 {

@@ -81,6 +81,7 @@ impl RpcInterceptor for Record {
             CacheRpcPayload::BackupWrite(b) => {
                 let key = match &b.operation {
                     BackupOperation::Write { key, .. } | BackupOperation::Remove { key, .. } => Some(key),
+                    BackupOperation::PutMap { entries, .. } => entries.first().map(|(k, _)| k),
                     _ => None,
                 };
                 ("backup", self.hold.as_deref().is_some_and(|h| key.is_some_and(|k| k.as_str() == Some(h))))
@@ -336,6 +337,74 @@ async fn a_node_that_does_not_read_a_segment_answers_unsure() {
     let request = CacheRpcCommand { cache_name: CACHE.into(), payload: CacheRpcPayload::ClusteredGet(get) }.to_bytes();
     let answer = engine.handle_rpc(&request).await.unwrap().expect("a response");
     assert_eq!(ObjectInput::new(&answer).read_response().unwrap(), Response::Unsure);
+}
+
+/// `n` entries `stem0`.. with the value `value`.
+fn batch(stem: &str, n: usize, value: &str) -> Vec<(CacheObject, CacheObject)> {
+    (0..n).map(|i| (s(&format!("{stem}{i}")), s(value))).collect()
+}
+
+/// `putAll` from every node: each entry is on its owners alone, and `getAndPutAll` returns what was there.
+#[tokio::test(flavor = "multi_thread")]
+async fn put_all_writes_every_entry_on_its_owners() {
+    for owners_per_key in [1, 2] {
+        let c = ReplCluster::start_with(3, &[CACHE], move |c| c.distributed(owners_per_key)).await;
+        for origin in 0..3 {
+            let stem = format!("n{origin}-");
+            c.cache(origin, CACHE).put_all(&batch(&stem, 40, "a")).await.unwrap();
+            let mut previous = c.cache((origin + 1) % 3, CACHE).get_and_put_all(&batch(&stem, 41, "b")).await.unwrap();
+            previous.sort_by_key(|(k, _)| k.as_str().map(str::to_owned));
+            let mut expected = batch(&stem, 40, "a");
+            expected.sort_by_key(|(k, _)| k.as_str().map(str::to_owned));
+            assert_eq!(previous, expected, "originator {origin}");
+            for i in 0..41 {
+                let key = s(&format!("{stem}{i}"));
+                let held_by = owners(&c, 0, &key);
+                assert_eq!(held_by.len(), owners_per_key as usize);
+                for node in 0..3 {
+                    assert_eq!(c.cache(node, CACHE).engine().local_get(&key), held_by.contains(&node).then(|| s("b")), "node {node} {stem}{i}");
+                }
+            }
+        }
+    }
+}
+
+/// A `putAll` of a replicated cache goes to each key's primary owner and from there to every member.
+#[tokio::test(flavor = "multi_thread")]
+async fn put_all_writes_every_entry_of_a_replicated_cache_on_every_node() {
+    let c = ReplCluster::start_with(3, &[CACHE], |c| c).await;
+    for origin in 0..3 {
+        let stem = format!("n{origin}-");
+        c.cache(origin, CACHE).put_all(&batch(&stem, 30, "a")).await.unwrap();
+        assert_eq!(c.cache((origin + 1) % 3, CACHE).get_and_put_all(&batch(&stem, 30, "b")).await.unwrap().len(), 30);
+        for node in 0..3 {
+            for (key, value) in batch(&stem, 30, "b") {
+                assert_eq!(c.cache(node, CACHE).engine().local_get(&key), Some(value), "node {node}");
+            }
+        }
+    }
+}
+
+/// `BackupMultiKeyAckCommand`: a `putAll` returns once the backup of every segment written has acked it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_put_all_waits_for_the_ack_of_every_segment() {
+    let c = cluster().await;
+    let keys: Vec<(String, CacheObject)> = (0..2).map(|n| (key_owned_by(&c, 0, 1, n), s("v"))).collect();
+    let segment = |k: &str| c.cache(0, CACHE).engine().segment_of(&s(k)).unwrap();
+    assert_ne!(segment(&keys[0].0), segment(&keys[1].0), "two segments");
+    let entries: Vec<(CacheObject, CacheObject)> = keys.iter().map(|(k, v)| (s(k), v.clone())).collect();
+    for origin in 0..3 {
+        // holds the second segment's backup write: the first one's ack alone does not finish the command
+        let record = Record::install(&c, Some(&keys[1].0));
+        let (cache, entries) = (c.cache(origin, CACHE), entries.clone());
+        let write = tokio::spawn(async move { cache.put_all(&entries).await });
+        record.holding().await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!write.is_finished(), "originator {origin} did not wait");
+        record.release();
+        write.await.unwrap().unwrap();
+        c.set_interceptor(None);
+    }
 }
 
 /// `GroupingPartitioner`: with groups enabled, a key is where its group is.
