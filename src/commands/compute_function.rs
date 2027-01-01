@@ -96,7 +96,7 @@ impl CacheLambda {
             )));
         }
         let version = match existing {
-            Some(CacheObject::User(u)) => VersionedWrapper::decode(u.bytes())?.version + 1,
+            Some(CacheObject::User(u)) => VersionedWrapper::decode(u.bytes())?.version.wrapping_add(1),
             Some(CacheObject::Null) | None => 1,
             Some(other) => return Err(Error::Malformed(format!("existing value is not a VersionedWrapper: {other:?}"))),
         };

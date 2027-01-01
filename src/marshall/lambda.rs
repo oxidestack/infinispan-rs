@@ -81,7 +81,7 @@ pub fn read(r: &mut ByteReader) -> Result<LambdaDescriptor> {
     let impl_method_signature = r.read_utf()?;
     let instantiated_method_type = r.read_utf()?;
     let n = unmarshall_size(r)?;
-    let mut captured_args = Vec::with_capacity(n.max(0) as usize);
+    let mut captured_args = Vec::with_capacity((n.max(0) as usize).min(r.remaining()));
     for _ in 0..n {
         captured_args.push(global::read_nullable(r)?);
     }

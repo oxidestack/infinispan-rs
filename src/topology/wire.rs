@@ -13,7 +13,8 @@ use crate::marshall::error::{Error, Result};
 use crate::marshall::global::{self, Value};
 use crate::marshall::marshall_util::{marshall_size, unmarshall_size};
 use crate::marshall::primitives::{ByteReader, ByteWriter, PrimitiveValue};
-use jgroups::wire::address::{read_address, write_address};
+use crate::statetransfer::int_set::MAX_SEGMENTS;
+use jgroups::wire::address::{Address as JAddress, try_read_address, write_address};
 use jgroups::wire::stream::WireReader;
 
 /// `GlobalMarshaller.ID_NULL`: a `null`.
@@ -53,6 +54,14 @@ const ID_NO_REPEAT: u8 = 0x01;
 const ID_REPEAT_OBJECT_NEAR: u8 = 0x02;
 const ID_REPEAT_OBJECT_NEARISH: u8 = 0x03;
 const ID_REPEAT_OBJECT_FAR: u8 = 0x04;
+
+/// A member list holds the addresses commands are sent to, which a `PersistentUUID` is not.
+pub(crate) fn require_members(members: &[Address]) -> Result<()> {
+    if members.iter().any(|a| matches!(a, Address::Persistent { .. })) {
+        return Err(Error::Malformed("a PersistentUUID is not a cluster member".into()));
+    }
+    Ok(())
+}
 
 /// Objects whose externalizer extends `InstanceReusingAdvancedExternalizer`: a second occurrence
 /// within one marshalling session is written as a back-reference.
@@ -298,7 +307,13 @@ impl<'a> ObjectInput<'a> {
                     let mut peek = o.r;
                     let rest = peek.read_raw(peek.remaining())?;
                     let mut wr = WireReader::new(rest);
-                    let a = read_address(&mut wr).ok_or_else(|| Error::Malformed("null jgroups address".into()))?;
+                    let a = try_read_address(&mut wr)
+                        .map_err(|e| Error::Malformed(e.to_string()))?
+                        .ok_or_else(|| Error::Malformed("null jgroups address".into()))?;
+                    // members are logical addresses (their hash places segments); an IpAddress is a physical one
+                    if matches!(a, JAddress::IpAddress { .. }) {
+                        return Err(Error::Malformed("an IpAddress is not a cluster member".into()));
+                    }
                     let used = rest.len() - wr.remaining();
                     o.r.read_raw(used)?;
                     Ok(Reusable::Address(Address::JGroups(a)))
@@ -402,6 +417,14 @@ impl<'a> ObjectInput<'a> {
             let cf = o.read_capacity_map()?;
             let without = o.read_address_list()?;
             let primary_owners = o.read_int_array()?;
+            require_members(&members)?;
+            let owner_unknown = |&p: &i32| usize::try_from(p).map_or(true, |p| p >= members.len());
+            if primary_owners.is_empty() || primary_owners.len() > MAX_SEGMENTS as usize || primary_owners.iter().any(owner_unknown) {
+                return Err(Error::Malformed("a segment's primary owner is not a member".into()));
+            }
+            if cf.as_ref().is_some_and(|cf| members.iter().any(|m| cf.get(m).is_none())) {
+                return Err(Error::Malformed("a member has no capacity factor".into()));
+            }
             Ok(Reusable::Rch(ReplicatedConsistentHash::new(members, cf.as_ref(), without, primary_owners)))
         })? {
             Reusable::Rch(c) => Ok(c),

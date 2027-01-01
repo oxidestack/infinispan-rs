@@ -385,6 +385,10 @@ impl CacheEngine {
         let write = topology.write_consistent_hash().ok_or(CacheError::NotRunning)?.as_replicated();
         let read = topology.read_consistent_hash().ok_or(CacheError::NotRunning)?.as_replicated();
         let seg = segment as usize;
+        // the segment of a remote command comes off the wire
+        if seg >= write.num_segments() || seg >= read.num_segments() {
+            return Err(CacheError::Remote(format!("segment {segment} of {}", write.num_segments())));
+        }
         Ok(Distribution {
             topology_id: topology.topology_id,
             primary: write.locate_primary_owner_for_segment(seg).clone(),

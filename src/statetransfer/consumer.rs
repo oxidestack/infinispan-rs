@@ -115,7 +115,11 @@ impl StateConsumer {
         let Some(t) = self.distribution.cache_topology() else { return false };
         let (Some(w), Some(r)) = (t.write_consistent_hash(), t.read_consistent_hash()) else { return false };
         let me = self.env.address();
-        w.as_replicated().locate_owners_for_segment(segment as usize).contains(&me) && !r.as_replicated().locate_owners_for_segment(segment as usize).contains(&me)
+        let (w, r, segment) = (w.as_replicated(), r.as_replicated(), segment as usize);
+        if segment >= w.num_segments() || segment >= r.num_segments() {
+            return false;
+        }
+        w.locate_owners_for_segment(segment).contains(&me) && !r.locate_owners_for_segment(segment).contains(&me)
     }
 
     /// `inflightRequestCount`: segments with an outstanding transfer.
