@@ -26,8 +26,9 @@ import org.infinispan.topology.CacheTopology;
 
 /**
  * One Infinispan 15.0.19.Final member of the mixed cluster:
- * {@code ClusterMember <stack file> <cluster> <name> [<site> <rack> <machine>]}, a REPL_SYNC cache "repl" with the
- * schema of {@link AppTypes} and the ProtoStream user marshaller. It prints
+ * {@code ClusterMember <stack file> <cluster> <name> [<owners> [<site> <rack> <machine>]]}, a cache "repl" (REPL_SYNC
+ * or, with a number of owners that is not 0, DIST_SYNC) with the schema of {@link AppTypes} and the ProtoStream user
+ * marshaller. It prints
  * {@code JOINED} once the cache is started and then answers one line per command on stdin (cluster.py names them).
  * The Rust member, examples/cluster_node.rs, speaks the same lines.
  */
@@ -37,11 +38,14 @@ public class ClusterMember {
     public static void main(String[] args) throws Exception {
         GlobalConfigurationBuilder g = GlobalConfigurationBuilder.defaultClusteredBuilder();
         g.transport().clusterName(args[1]).nodeName(args[2]).addProperty("configurationFile", args[0]);
-        if (args.length > 3) g.transport().siteId(args[3]).rackId(args[4]).machineId(args[5]);
+        int owners = args.length > 3 ? Integer.parseInt(args[3]) : 0;
+        if (args.length > 4) g.transport().siteId(args[4]).rackId(args[5]).machineId(args[6]);
         g.serialization().addContextInitializer(new AppSchemaImpl());
         DefaultCacheManager cm = new DefaultCacheManager(g.build());
         ConfigurationBuilder c = new ConfigurationBuilder();
-        c.clustering().cacheMode(CacheMode.REPL_SYNC).remoteTimeout(30000).stateTransfer().timeout(60000);
+        c.clustering().cacheMode(owners > 0 ? CacheMode.DIST_SYNC : CacheMode.REPL_SYNC).remoteTimeout(30000)
+                .stateTransfer().timeout(60000);
+        if (owners > 0) c.clustering().hash().numOwners(owners);
         cm.defineConfiguration(CACHE, c.build());
         Cache<Object, AppTypes.Item> cache = cm.getCache(CACHE);
         say("JOINED");
@@ -74,6 +78,15 @@ public class ClusterMember {
                         for (int i = 0; i < Integer.parseInt(p[2]); i++) cache.put(key(p[1] + i), new AppTypes.Item("v" + i, 1));
                         say("OK");
                     }
+                    case "read" -> say("VALUE " + name(cache.get(key(p[1]))));
+                    case "checkr" -> {
+                        int n = Integer.parseInt(p[2]), bad = 0;
+                        for (int i = 0; i < n; i++) if (!("v" + i).equals(name(cache.get(key(p[1] + i))))) bad++;
+                        say("BAD " + bad);
+                    }
+                    case "owners" -> say("OWNERS " + cache.getAdvancedCache().getDistributionManager().getCacheTopology()
+                            .getDistribution(key(p[1])).writeOwners().stream().map(Object::toString)
+                            .collect(java.util.stream.Collectors.joining(" ")));
                     case "check" -> {
                         int n = Integer.parseInt(p[2]), bad = 0;
                         for (int i = 0; i < n; i++) if (!("v" + i).equals(name(local.get(key(p[1] + i))))) bad++;

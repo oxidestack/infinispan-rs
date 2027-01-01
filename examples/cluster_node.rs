@@ -1,6 +1,7 @@
-//! The Rust member of the mixed cluster: `cluster_node <stack file> <cluster> <name> [<site> <rack> <machine>]`, a
-//! REPL_SYNC cache "repl" with the schema of upstream-tools/topology-vectors' AppTypes. It speaks the lines of
-//! upstream-tools/cluster's ClusterMember.java; upstream-tools/cluster/cluster.py drives both.
+//! The Rust member of the mixed cluster: `cluster_node <stack file> <cluster> <name> [<owners> [<site> <rack>
+//! <machine>]]`, a cache "repl", REPL_SYNC or, with a number of owners that is not 0, DIST_SYNC, with the schema of
+//! upstream-tools/topology-vectors' AppTypes. It speaks the lines of upstream-tools/cluster's ClusterMember.java;
+//! upstream-tools/cluster/cluster.py drives both.
 
 use std::io::BufRead;
 use std::num::NonZeroUsize;
@@ -17,6 +18,7 @@ use infinispan::marshall::schema::{BiFunction, JavaHashCode, ManagerFunction, Ru
 use infinispan::topology::messages::{ExceptionKind, Throwable};
 use infinispan::protostream::{self, Message, TagReader, TagWriter, TypeRef};
 use infinispan::remoting::transport::TransportTopology;
+use infinispan::topology::cache_topology::ConsistentHash;
 use infinispan::topology::transport::TopologyTransport;
 
 /// The messages of `AppTypes` that hold one string in field 1.
@@ -316,6 +318,14 @@ async fn answer(node: &ClusterNode, cache: &Cache, p: &[&str]) -> Result<String,
             }
             "OK".into()
         }
+        ["read", k] => format!("VALUE {}", name(cache.get(&key(k)).await?)),
+        ["checkr", prefix, n] => {
+            let mut bad = 0;
+            for i in 0..n.parse::<usize>()? {
+                bad += usize::from(name(cache.get(&key(&format!("{prefix}{i}"))).await?) != format!("v{i}"));
+            }
+            format!("BAD {bad}")
+        }
         ["check", prefix, n] => {
             let bad = (0..n.parse::<usize>()?).filter(|i| name(local(&format!("{prefix}{i}"))) != format!("v{i}")).count();
             format!("BAD {bad}")
@@ -342,8 +352,10 @@ async fn answer(node: &ClusterNode, cache: &Cache, p: &[&str]) -> Result<String,
         ["view"] => format!("VIEW {}", node.transport.members().len()),
         ["topology"] => {
             let t = node.node.ltm.cache_topology(cache.name()).ok_or("no topology")?;
-            let ch = t.current_ch.as_ref().ok_or("no consistent hash")?.as_replicated().ok_or("not a replicated cache")?;
-            let table = ch.routing_table_as_string(|_| String::new());
+            let table = match t.current_ch.as_ref().ok_or("no consistent hash")? {
+                ConsistentHash::Replicated(ch) => ch.routing_table_as_string(|_| String::new()),
+                ConsistentHash::Distributed(ch) => ch.routing_table_as_string(),
+            };
             format!("TOPOLOGY {} {:?} {} {}", t.topology_id, t.phase, t.members().len(), java_string_hash(&table))
         }
         _ => format!("ERROR unknown command {p:?}"),
@@ -355,12 +367,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     log::set_logger(&Stderr).map_err(|e| e.to_string())?;
     log::set_max_level(log::LevelFilter::Info);
     let args: Vec<String> = std::env::args().collect();
-    let [_, stack, cluster, name_of_node, location @ ..] = &args[..] else {
-        return Err("cluster_node <stack file> <cluster> <name> [<site> <rack> <machine>]".into());
+    let [_, stack, cluster, name_of_node, options @ ..] = &args[..] else {
+        return Err("cluster_node <stack file> <cluster> <name> [<owners> [<site> <rack> <machine>]]".into());
     };
-    let topology = match location {
-        [] => TransportTopology::default(),
-        [site, rack, machine] => TransportTopology { site: Some(site.clone()), rack: Some(rack.clone()), machine: Some(machine.clone()) },
+    let owners: i32 = options.first().map_or(Ok(0), |n| n.parse())?;
+    let topology = match options {
+        [] | [_] => TransportTopology::default(),
+        [_, site, rack, machine] => TransportTopology { site: Some(site.clone()), rack: Some(rack.clone()), machine: Some(machine.clone()) },
         _ => return Err("a node is at a site, rack and machine, or nowhere".into()),
     };
 
@@ -377,6 +390,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let node = ClusterNode::start_with_topology(&stack, cluster, Duration::from_secs(60), schema.clone(), &topology).await?;
     node.manager().register_component(Arc::new(Seen { name: name_of_node.clone(), ran: Mutex::default() }));
     let mut config = CacheConfig::new("repl").with_schema(schema);
+    if owners > 0 {
+        config = config.distributed(owners);
+    }
     config.remote_timeout = Duration::from_secs(30);
     config.state_transfer_timeout = Duration::from_secs(60);
     let (cache, _) = node.start_cache(config).await.map_err(|e| e.0)?;
