@@ -125,17 +125,28 @@ impl Cache {
     /// `putAll(map)`: stores every entry; of a key given twice the last value counts. The previous values are not
     /// asked for (`CacheImpl.putAll` adds `IGNORE_RETURN_VALUES`).
     pub async fn put_all(&self, entries: &[(CacheObject, CacheObject)]) -> Result<(), CacheError> {
-        self.put_map(entries, flags::IGNORE_RETURN_VALUES).await.map(|_| ())
+        self.put_all_with_metadata(entries, Metadata::DEFAULT).await
+    }
+
+    /// `putAll(map, lifespan, unit)`.
+    pub async fn put_all_with_lifespan(&self, entries: &[(CacheObject, CacheObject)], lifespan: Duration) -> Result<(), CacheError> {
+        let m = Metadata { expiry: Expiry::Expirable { lifespan: lifespan.as_millis() as i64, max_idle: -1 }, version: None };
+        self.put_all_with_metadata(entries, m).await
+    }
+
+    /// `putAll` with the expiration and version in `metadata`.
+    pub async fn put_all_with_metadata(&self, entries: &[(CacheObject, CacheObject)], metadata: Metadata) -> Result<(), CacheError> {
+        self.put_map(entries, metadata, flags::IGNORE_RETURN_VALUES).await.map(|_| ())
     }
 
     /// `getAndPutAll(map)`: as [`Self::put_all`], returning the keys that had a value, with it.
     pub async fn get_and_put_all(&self, entries: &[(CacheObject, CacheObject)]) -> Result<Vec<(CacheObject, CacheObject)>, CacheError> {
-        let mut previous = self.put_map(entries, 0).await?;
+        let mut previous = self.put_map(entries, Metadata::DEFAULT, 0).await?;
         previous.retain(|(_, value)| !value.is_null());
         Ok(previous)
     }
 
-    async fn put_map(&self, entries: &[(CacheObject, CacheObject)], extra: i64) -> Result<Vec<(CacheObject, CacheObject)>, CacheError> {
+    async fn put_map(&self, entries: &[(CacheObject, CacheObject)], metadata: Metadata, extra: i64) -> Result<Vec<(CacheObject, CacheObject)>, CacheError> {
         if entries.is_empty() {
             return Ok(Vec::new());
         }
@@ -145,7 +156,7 @@ impl Cache {
         self.engine
             .execute_put_map(PutMap {
                 entries: last,
-                metadata: Some(Metadata::DEFAULT),
+                metadata: Some(metadata),
                 forwarded: false,
                 flags: self.flags | extra,
                 invocation_id: self.id(),
