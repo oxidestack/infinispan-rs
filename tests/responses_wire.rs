@@ -31,6 +31,11 @@ fn java_exception_responses() {
     reencodes("ex:");
 }
 
+#[test]
+fn java_internal_cache_values() {
+    reencodes("icv:");
+}
+
 fn round_trip(t: Throwable) -> Throwable {
     let mut o = ObjectOutput::new();
     o.write_throwable(&t);

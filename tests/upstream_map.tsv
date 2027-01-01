@@ -105,6 +105,7 @@ cluster_listener_retry_test::test_primary_owner_goes_down_after_sending_event	po
 cluster_listener_retry_test::test_primary_owner_goes_down_before_backup_raises_event	ported	ClusterListenerReplTest#testPrimaryOwnerGoesDownBeforeBackupRaisesEvent	-
 cluster_topology_manager_impl::test_cluster_startup_with_2_nodes	adapted	ClusterTopologyManagerImplTest#testClusterStartupWith2Nodes	real local topology manager, checked at fewer points than the upstream mock
 cluster_topology_manager_impl::test_coordinator_lost_during_rebalance	adapted	ClusterTopologyManagerImplTest#testCoordinatorLostDuringRebalance	real local topology manager, checked at fewer points than the upstream mock
+clustered_get_answer::a_clustered_get_answer_keeps_the_entrys_times	own	-	-
 commit_manager_test::a_normal_write_wins_over_a_later_state_transfer_entry_of_the_same_key	own	-	-
 commit_manager_test::only_clear_segment_if_no_xsite_st	ported	CommitManagerTest#onlyClearSegmentIfNoXSiteST	-
 commit_manager_test::should_commit_entries_for_segment	ported	CommitManagerTest#shouldCommitEntriesForSegment	-
@@ -337,6 +338,7 @@ replication_exception_test::test_lock_acquisition_timeout	adapted	ReplicationExc
 replication_exception_test::test_sync_repl_timeout	adapted	ReplicationExceptionTest#testSyncReplTimeout	non-transactional cache; the delay is injected in the transport
 responses_wire::generic_throwable	ported	RemoteExceptionExternalizerTest#testGenericThrowable	-
 responses_wire::java_exception_responses	own	-	-
+responses_wire::java_internal_cache_values	own	-	-
 responses_wire::known_throwable	ported	RemoteExceptionExternalizerTest#testKnownThrowable	-
 state_consumer_test::state_of_an_old_rebalance_is_discarded_and_tracking_stops_with_the_transfer	own	-	-
 state_consumer_test::test_cluster_recover_during_state_transfer	adapted	StateConsumerTest#testClusterRecoverDuringStateTransfer	REPL_SYNC with the consumer as a joiner instead of DIST_SYNC
