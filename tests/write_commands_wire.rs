@@ -7,7 +7,6 @@ mod common;
 
 use common::*;
 use infinispan::cache::versioned::VersionedWrapper;
-use infinispan::commands::compute_function::{BiFunctionMapper, CacheLambda, PUT_LAMBDA_NAME, ShippedFunction};
 use infinispan::commands::metadata::{Expiry, Metadata, NumericVersion};
 use infinispan::commands::object::{CacheObject, InternalCacheValue};
 use infinispan::commands::rpc::{CacheRpcCommand, CacheRpcPayload, ClusteredGet};
@@ -32,13 +31,6 @@ fn single(name: &str) -> WriteCommand {
 
 fn vw(value: &str, version: i64) -> CacheObject {
     CacheObject::User(VersionedWrapper::encode_object(&CacheObject::string(value), version).unwrap())
-}
-
-fn lambda(f: &ShippedFunction) -> &CacheLambda {
-    match f {
-        ShippedFunction::Lambda(l) => l,
-        other => panic!("{other:?}"),
-    }
 }
 
 fn s(v: &str) -> CacheObject {
@@ -66,7 +58,7 @@ fn every_command_vector_decodes_and_reencodes_byte_for_byte() {
         assert_eq!(hex(&cmd.to_bytes()), line[1], "{}", line[0]);
         n += 1;
     }
-    assert_eq!(n, 13);
+    assert_eq!(n, 11);
 }
 
 #[test]
@@ -102,50 +94,6 @@ fn put_commands_match_java() {
     assert!(p.put_if_absent);
     assert_eq!(p.value_matcher, ValueMatcher::MatchExpected);
     assert!(java.is_conditional() && java.is_return_value_expected());
-}
-
-#[test]
-fn compute_command_with_the_mockserver_lambda_matches_java() {
-    let java = single("compute:store-put-new");
-    let WriteCommand::Compute(c) = &java else { panic!() };
-    assert_eq!(c.key, s("kc"));
-    assert!(!c.compute_if_present);
-    assert_eq!(lambda(&c.function.function).impl_method_name, PUT_LAMBDA_NAME);
-    assert_eq!(lambda(&c.function.function).captured_args, vec![s("first")]);
-    assert!(c.function.key_conversion.is_key);
-    assert!(!c.function.value_conversion.is_key);
-    let mine = WriteCommand::Compute(Compute { internal_metadata: None,
-        key: s("kc"),
-        compute_if_present: false,
-        function: BiFunctionMapper::for_default_cache(CacheLambda::mockserver_put(s("first"))),
-        segment: c.segment,
-        metadata: Some(Metadata::DEFAULT),
-        invocation_id: id_of(&java),
-        flags: 0,
-        topology_id: 7,
-    });
-    assert_eq!(hex(&encode(mine)), hex(&vector("compute:store-put-new")));
-}
-
-#[test]
-fn the_compute_lambda_runs_its_rust_equivalent() {
-    let WriteCommand::Compute(c) = single("compute:store-put-existing") else { panic!() };
-    let lambda = lambda(&c.function.function);
-    // no existing entry: version 1
-    let first = lambda.apply(None).unwrap().unwrap();
-    let CacheObject::User(u) = &first else { panic!() };
-    let w = VersionedWrapper::decode(u.bytes()).unwrap();
-    assert_eq!(w.version, 1);
-    // existing entry at version 2: version 3, same captured value
-    let second = lambda.apply(Some(&vw("old", 2))).unwrap().unwrap();
-    let CacheObject::User(u) = &second else { panic!() };
-    assert_eq!(VersionedWrapper::decode(u.bytes()).unwrap().version, 3);
-    // and the stream is exactly what Java's `new VersionedWrapper<>("second", 3)` serialises to
-    assert_eq!(second, vw("second", 3));
-    // an unknown lambda has no Rust equivalent
-    let mut other = lambda.clone();
-    other.impl_method_name = "lambda$other$1".into();
-    assert!(other.apply(None).is_err());
 }
 
 #[test]
@@ -239,27 +187,11 @@ fn write_responses_match_java() {
     }
 }
 
-/// The lambda as it crossed the wire between a real 8.0.0 node and ours: both
-/// directions are the bytes the Java node's own marshaller produced for the command vectors, and the bytes our encoder
-/// writes for the same lambda.
+/// A Java lambda, here the bytes a Java 8.0.0 node put on the wire for a `compute`, cannot run on a Rust node: the
+/// command that carries one is an error.
 #[test]
-fn the_compute_lambda_captured_from_the_mixed_cluster_wire_matches_both_encoders() {
+fn a_java_lambda_is_refused() {
     let lines = vector_lines("mixed_cluster_compute_lambda.hex");
-    let get = |label: &str| unhex(&lines.iter().find(|l| l[0] == label).unwrap_or_else(|| panic!("no {label}"))[1]);
-    let (java, rs) = (get("captured-java"), get("captured-rs"));
-    assert_eq!(hex(&java), hex(&rs), "the two directions differ");
-    // inside the recorded Java command vector
-    let recorded = vector("compute:store-put-new");
-    assert!(recorded.windows(java.len()).any(|w| w == java.as_slice()), "not inside compute:store-put-new");
-    // our encoder writes the same prefix, then the captured arguments
-    let mut out = ObjectOutput::new();
-    out.write_lambda(&CacheLambda::mockserver_put(s("first")));
-    let mine = out.into_bytes();
-    assert_eq!(hex(&mine[..java.len()]), hex(&java));
-    // and the wire bytes plus the arguments decode to the lambda we run
-    let mut full = java.clone();
-    full.extend_from_slice(&mine[java.len()..]);
-    let lambda = ObjectInput::new(&full).read_lambda().unwrap();
-    assert_eq!(lambda.impl_method_name, PUT_LAMBDA_NAME);
-    assert_eq!(lambda.captured_args, vec![s("first")]);
+    let lambda = unhex(&lines.iter().find(|l| l[0] == "captured-java").expect("a captured lambda")[1]);
+    assert!(ObjectInput::new(&lambda).read_cache_object().is_err());
 }

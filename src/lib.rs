@@ -50,7 +50,7 @@
 //! `commands` and `cache` are the REPL_SYNC non-transactional write path:
 //! `SingleRpcCommand`-wrapped `PutKeyValue`/`Compute`/`Replace`/`Remove`/`Clear` commands and
 //! `ClusteredGet` with byte-exact externalizers (against `tests/vectors/write_commands.hex`, from the real
-//! Infinispan marshaller), the `BiFunctionMapper`/lambda that carries MockServer's `compute`, and
+//! Infinispan marshaller), the `BiFunctionMapper` that carries a registered `compute` function, and
 //! [`cache::write_pipeline::CacheEngine`], the interceptor chain folded into one pipeline: segment,
 //! forwarding to the primary, key lock, apply, broadcast to the backups, `UnsuccessfulResponse` for a
 //! failed conditional write, and the topology-change retries. [`cache::testing::ReplCluster`] runs it

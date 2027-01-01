@@ -7,7 +7,6 @@ pub mod allow_list;
 pub mod error;
 pub mod global;
 pub mod java_serial;
-pub mod lambda;
 pub mod marshall_util;
 pub mod primitives;
 pub mod schema;

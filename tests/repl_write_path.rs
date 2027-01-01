@@ -2,10 +2,13 @@
 //! every request and answer): originator, primary forwarding, backup broadcast, CAS and the failure
 //! answers.
 
+use std::sync::Arc;
+
 use infinispan::cache::testing::ReplCluster;
 use infinispan::cache::versioned::VersionedWrapper;
-use infinispan::commands::compute_function::CacheLambda;
-use infinispan::commands::object::CacheObject;
+use infinispan::commands::object::{CacheObject, UserValue};
+use infinispan::marshall::schema::{BiFunction, Schema};
+use infinispan::protostream::{self, Message, TagReader, TagWriter, TypeRef};
 
 const CACHE: &str = "mockserver-state";
 
@@ -58,15 +61,49 @@ async fn put_if_absent_returns_the_existing_value_and_keeps_it() {
     }
 }
 
+/// A bi-function of the application's schema that appends to a string.
+struct Append(String);
+
+impl Message for Append {
+    const TYPE: TypeRef<'static> = TypeRef::Id(100_003);
+
+    fn encode(&self, w: &mut TagWriter) -> protostream::Result<()> {
+        w.write_string(1, &self.0);
+        Ok(())
+    }
+
+    fn decode(r: &mut TagReader<'_>) -> protostream::Result<Self> {
+        let mut suffix = String::new();
+        loop {
+            match r.read_tag()? {
+                0 => return Ok(Append(suffix)),
+                10 => suffix = r.read_string()?.into_owned(),
+                tag => _ = r.skip_field(tag)?,
+            }
+        }
+    }
+}
+
+impl BiFunction for Append {
+    fn apply(&self, _key: &CacheObject, value: Option<&CacheObject>) -> infinispan::marshall::Result<Option<CacheObject>> {
+        let old = value.and_then(CacheObject::as_str).unwrap_or_default();
+        Ok(Some(s(&format!("{old}{}", self.0))))
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn compute_with_the_mockserver_lambda_increments_the_version_everywhere() {
-    let c = ReplCluster::start(3, &[CACHE]).await;
-    for round in 1..=6i64 {
-        let origin = (round % 3) as usize;
-        let lambda = CacheLambda::mockserver_put(s(&format!("value-{round}")));
-        let result = c.cache(origin, CACHE).compute(&s("kc"), lambda).await.unwrap().unwrap();
-        assert_eq!(version_of(&result), round);
-        assert_everywhere(&c, 3, "kc", Some(&vw(&format!("value-{round}"), round)));
+async fn compute_applies_a_registered_function_once_on_every_node() {
+    let mut schema = Schema::default();
+    schema.bi_function::<Append>().unwrap();
+    let schema = Arc::new(schema);
+    let c = ReplCluster::start_with(3, &[CACHE], |cfg| cfg.with_schema(Arc::clone(&schema))).await;
+    let mut expected = String::new();
+    for round in 1..=6 {
+        let append = UserValue::of(&Append(round.to_string())).unwrap();
+        let result = c.cache(round % 3, CACHE).compute(&s("kc"), append).await.unwrap();
+        expected.push_str(&round.to_string());
+        assert_eq!(result, Some(s(&expected)));
+        assert_everywhere(&c, 3, "kc", Some(&s(&expected)));
     }
 }
 
@@ -305,7 +342,7 @@ mod java_peer {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_rust_backup_re_executes_a_java_put_compute_replace_and_remove() {
+    async fn a_rust_backup_re_executes_a_java_put_replace_and_remove() {
         let c = ReplCluster::start(2, &[CACHE]).await;
         // the cache name in the vectors is "mockserver-state"; the Rust node answers for its own cache
         let mut put = java("put:plain");
@@ -314,15 +351,8 @@ mod java_peer {
         let local = |k: &str| c.cache(1, CACHE).engine().local_get(&s(k));
         assert_eq!(local("k1"), Some(vw("v1", 1)));
 
-        // compute: the real descriptor of InfinispanKeyValueStore.put, run by the Rust equivalent
-        let mut compute = java("compute:store-put-new");
-        compute.cache_name = CACHE.into();
-        deliver_as_backup(&c, 1, compute).await;
-        assert_eq!(local("kc"), Some(vw("first", 1)));
-        let mut compute2 = java("compute:store-put-existing");
-        compute2.cache_name = CACHE.into();
-        deliver_as_backup(&c, 1, compute2).await;
-        assert_eq!(local("kc"), Some(vw("second", 2)));
+        // the value the next two commands act on
+        c.cache(0, CACHE).put(&s("kc"), &vw("second", 2)).await.unwrap();
 
         // replace (the old value is ignored by a backup: MATCH_ALWAYS is what a primary sends)
         let mut replace = java("replace:cas");

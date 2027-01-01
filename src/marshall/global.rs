@@ -9,9 +9,9 @@
 //! internal command/topology/response classes `Ids.java` enumerates. None of those are
 //! modelled here (the `commands` module ports the ones a REPL_SYNC cache needs). [`Value`] therefore only
 //! models `ID_NULL`, `ID_PRIMITIVE` and `ID_ARRAY` (of primitive-dispatchable elements — the only
-//! array shape that needs no registry: `Object[]` and `String[]`); `ID_LAMBDA`'s wire format is ported separately in
-//! [`super::lambda`], and the `ID_UNKNOWN` "user value" path is ported separately in
-//! [`super::wrapped_message`] (both do not depend on the externalizer registry either). Reading an
+//! array shape that needs no registry: `Object[]` and `String[]`), and the `ID_UNKNOWN` "user value" path is ported
+//! separately in [`super::wrapped_message`] (it does not depend on the externalizer registry either). A Java lambda
+//! (`ID_LAMBDA`) cannot run here. Reading an `ID_LAMBDA`,
 //! `ID_INTERNAL`/`ID_EXTERNAL`/`ID_ANNOTATED`/`ID_CLASS` tag returns
 //! [`Error::UnknownTag`] rather than silently misinterpreting the stream.
 

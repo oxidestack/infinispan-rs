@@ -56,6 +56,7 @@ public class WriteCommandVectorGen {
          f.setAccessible(true);
          f.set(c, org.infinispan.commands.CommandInvocationId.generateId(Marshal.member(1)));
       }
+      if (label.equals("unrecorded")) return;
       out.println(label + suffix + "\t" + hex(new SingleRpcCommand(CACHE, c)));
    }
 
@@ -90,9 +91,8 @@ public class WriteCommandVectorGen {
          store.putIfAbsent("k2", "v2");
          label = "putIfAbsent:existing";
          store.putIfAbsent("k2", "other");
-         label = "compute:store-put-new";
+         label = "unrecorded";
          store.put("kc", "first");
-         label = "compute:store-put-existing";
          store.put("kc", "second");
          label = "replace:cas";
          store.compareAndSet("kc", 2L, "third");

@@ -19,8 +19,9 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
 
 - A checkout built by path needs jgroups' `v5.3` branch (`0.2.x`) as `../jgroups-rs`, and `0.1` and `0.2` nodes do not
   share a cluster: see [upgrading](docs/guide/upgrading.md).
-- `BiFunctionMapper.function` is a `ShippedFunction` (the Java lambda or an object of the application's schema), and
-  `CacheConfig` has a `schema` field.
+- `compute` takes a function of the application's schema: register a `BiFunction` under a type id and pass its
+  `UserValue`. The Java lambda of MockServer (`CacheLambda`, `marshall::lambda`) is gone from this line and stays on
+  `v14`; `BiFunctionMapper.function` is a `UserValue`, and `CacheConfig` has a `schema` field.
 - The write commands, `InternalCacheEntry` and `InternalCacheValue` have an `internal_metadata` field.
 
 ### Features

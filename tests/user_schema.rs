@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use common::*;
 use infinispan::cache::testing::ReplCluster;
-use infinispan::commands::compute_function::{BiFunctionMapper, ShippedFunction};
+use infinispan::commands::compute_function::BiFunctionMapper;
 use infinispan::commands::metadata::{Expiry, NumericVersion};
 use infinispan::commands::object::{CacheObject, UserValue};
 use infinispan::commands::rpc::{CacheRpcCommand, CacheRpcPayload};
@@ -202,7 +202,7 @@ fn a_write_and_a_compute_of_the_schema_match_java() {
     assert_eq!(put.value, object(&item("apple", 3)));
 
     let WriteCommand::Compute(compute) = single("compute:new") else { panic!() };
-    let ShippedFunction::User(function) = &compute.function.function else { panic!("{compute:?}") };
+    let function = &compute.function.function;
     assert_eq!(function.message::<Append>().unwrap(), Append("-pie".into()));
     let mine = BiFunctionMapper::for_default_cache(UserValue::of(&Append("-pie".into())).unwrap());
     assert_eq!(compute.function, mine);
@@ -217,7 +217,7 @@ fn a_shipped_function_leaves_the_value_java_leaves() {
         ("compute:remove", Some(object(&item("apple-pie", 4))), "result:compute-remove"),
     ] {
         let WriteCommand::Compute(c) = single(command) else { panic!("{command}") };
-        let new = c.function.function.apply(&s, &c.key, existing.as_ref()).unwrap();
+        let new = s.read_bi_function(&c.function.function).unwrap().apply(&c.key, existing.as_ref()).unwrap();
         assert_eq!(hex(&write_object(&new.unwrap_or(CacheObject::Null))), column(result), "{command}");
     }
 }
@@ -342,7 +342,7 @@ fn hostile_user_objects_are_errors() {
             if let Ok(command) = CacheRpcCommand::from_bytes(b)
                 && let CacheRpcPayload::Single(WriteCommand::Compute(c)) = command.payload
             {
-                let _ = c.function.function.apply(&s, &c.key, None);
+                let _ = s.read_bi_function(&c.function.function).and_then(|f| f.apply(&c.key, None));
             }
         };
         for n in 0..frame.len() {
