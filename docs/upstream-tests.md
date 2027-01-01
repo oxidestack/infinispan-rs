@@ -618,7 +618,7 @@ needs the sources: `git submodule update --init`.
 | `core/notifications/cachelistener/TransactionSuspendedCacheNotifierTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/notifications/cachelistener/cluster/AbstractClusterListenerDistAddListenerTest` | in | not yet | cluster listeners |
 | `core/notifications/cachelistener/cluster/AbstractClusterListenerNonTxTest` | in | ported | cluster listeners |
-| `core/notifications/cachelistener/cluster/AbstractClusterListenerTest` | in | partial 38/41 | cluster listeners |
+| `core/notifications/cachelistener/cluster/AbstractClusterListenerTest` | in | adapted | cluster listeners |
 | `core/notifications/cachelistener/cluster/AbstractClusterListenerTxTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/notifications/cachelistener/cluster/AbstractClusterListenerUtilTest` | in | no test methods | cluster listeners |
 | `core/notifications/cachelistener/cluster/ClusterListenerDistAddListenerTest` | in | no test methods | cluster listeners |
