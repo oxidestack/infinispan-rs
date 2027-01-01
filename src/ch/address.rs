@@ -32,7 +32,7 @@ impl Address {
             | Address::JGroups(JAddress::ExtendedUuid { most_sig_bits, least_sig_bits, .. }) => {
                 Some((*most_sig_bits, *least_sig_bits))
             }
-            Address::JGroups(JAddress::IpAddress { .. }) => None,
+            Address::JGroups(JAddress::IpAddress { .. } | JAddress::IpAddressNoHost { .. }) => None,
             Address::Persistent { msb, lsb } => Some((*msb, *lsb)),
         }
     }
@@ -41,7 +41,9 @@ impl Address {
     /// `java.util.UUID.hashCode` differ: the former mixes the halves with `>> 32` on both, the
     /// latter XORs them first.
     ///
-    /// Panics for a bare `IpAddress`, which MockServer's clustering never uses as a member (the
+    /// An `IpAddress` without a host hashes to its port (`IpAddress.hashCode`).
+    ///
+    /// Panics for a bare `IpAddress` with a host, which MockServer's clustering never uses as a member (the
     /// same convention `jgroups::wire::address::Address::compare_to` follows).
     pub fn hash_code(&self) -> i32 {
         match self {
@@ -49,6 +51,7 @@ impl Address {
             | Address::JGroups(JAddress::ExtendedUuid { most_sig_bits: m, least_sig_bits: l, .. }) => {
                 ((m >> 32) ^ m ^ (l >> 32) ^ l) as i32
             }
+            Address::JGroups(JAddress::IpAddressNoHost { port }) => i32::from(*port),
             Address::JGroups(JAddress::IpAddress { .. }) => {
                 panic!("hashCode of a bare IpAddress member is out of scope")
             }
@@ -103,5 +106,21 @@ impl PartialEq for CapacityFactors {
     fn eq(&self, other: &Self) -> bool {
         self.0.len() == other.0.len()
             && self.0.iter().all(|(k, v)| other.get(k).is_some_and(|o| o.to_bits() == v.to_bits()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // JGroups 5.3.16: `new IpAddress(port, false).hashCode()` is the port, which `JGroupsAddress` returns, and it is
+    // no `UUID`, so `SyncConsistentHashFactory.nodeHash` takes the hash code.
+    #[test]
+    fn a_host_less_ip_address_hashes_to_its_port() {
+        for port in [0u16, 5555, 65535] {
+            let address = Address::JGroups(JAddress::IpAddressNoHost { port });
+            assert_eq!(address.uuid_bits(), None);
+            assert_eq!(address.hash_code(), i32::from(port));
+        }
     }
 }

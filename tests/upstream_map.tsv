@@ -129,6 +129,7 @@ java_serialization_marshaller::date	adapted	JavaSerializationMarshallerTest#test
 java_serialization_marshaller::math	adapted	JavaSerializationMarshallerTest#testMath	decodes and re-encodes recorded JDK streams
 lib::cache::versioned::tests::a_captured_integer_nests_in_a_versioned_wrapper	own	-	-
 lib::cache::versioned::tests::an_integer_encodes_as_the_jdk_writes_it	own	-	-
+lib::ch::address::tests::a_host_less_ip_address_hashes_to_its_port	own	-	-
 lib::ch::java_util::tests::binary_search_matches_java	own	-	-
 lib::ch::java_util::tests::pq_polls_in_order_with_stable_heap_ties	own	-	-
 lib::factories::global_component_registry::tests::a_local_non_clustered_manager_registers_config_without_cluster_attributes	own	-	-
@@ -207,6 +208,7 @@ lib::remoting::transport::tests::a_correlated_request_is_answered_and_completes_
 lib::remoting::transport::tests::a_correlated_request_sent_to_self_is_dropped_not_invoked_or_answered	own	-	-
 lib::remoting::transport::tests::a_fire_and_forget_message_sent_to_self_is_not_delivered	own	-	-
 lib::remoting::transport::tests::a_request_before_start_answers_cache_not_found_over_the_real_channel	own	-	-
+lib::remoting::transport::tests::a_view_of_a_host_less_ip_address_prints_as_jgroups_prints_it	own	-	-
 lib::remoting::transport::tests::fire_and_forget_arrives_with_the_real_payload_bytes	own	-	-
 lib::remoting::transport::tests::request_and_reply_flags_match_upstreams_constants_on_the_wire	own	-	-
 lib::topology::jgroups_transport::tests::a_view_that_is_not_newer_is_rejected	own	-	-

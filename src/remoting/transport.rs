@@ -122,7 +122,7 @@ impl UpHandler for TransportUpHandler {
     fn up<'a>(&'a self, sender: Address, msg: Message) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let inner = &self.0;
-            let local = inner.channel.local_address().clone();
+            let local = inner.channel.local_address();
             let running = inner.running.load(Ordering::SeqCst);
             let body = message_bytes(&msg);
 
@@ -210,14 +210,14 @@ impl Transport {
     }
 
     /// The node's logical address.
-    pub fn local_address(&self) -> &Address {
+    pub fn local_address(&self) -> Address {
         self.inner.channel.local_address()
     }
 
     /// The transport's own physical bind address, as opposed to [`local_address`](Self::local_address)'s
     /// logical UUID identity — needed by a test/caller building another node's `initial_hosts` from
     /// an OS-assigned port (`jgroups::channel::JChannel::physical_address`'s own doc comment).
-    pub fn physical_address(&self) -> &Address {
+    pub fn physical_address(&self) -> Address {
         self.inner.channel.physical_address()
     }
 
@@ -341,6 +341,7 @@ fn format_view(view: &View) -> String {
             Address::Uuid { most_sig_bits, least_sig_bits } => format!("{most_sig_bits:x}{least_sig_bits:x}"),
             Address::ExtendedUuid { most_sig_bits, least_sig_bits, .. } => format!("{most_sig_bits:x}{least_sig_bits:x}"),
             Address::IpAddress { ip, port, .. } => format!("{ip}:{port}"),
+            Address::IpAddressNoHost { port } => format!("<null>:{port}"),
         }
     }
     let creator = view.view_id.creator.as_ref().map(addr_str).unwrap_or_default();
@@ -370,11 +371,19 @@ mod tests {
         }
     }
 
+    // `View.toString()` of JGroups 5.3.16 for a member that is an `IpAddress` without a host.
+    #[test]
+    fn a_view_of_a_host_less_ip_address_prints_as_jgroups_prints_it() {
+        let member = Address::IpAddressNoHost { port: 5555 };
+        let view = View { view_id: jgroups::wire::header::ViewId { creator: Some(member.clone()), id: 3 }, members: vec![member] };
+        assert_eq!(format_view(&view), "[<null>:5555|3] (1) [<null>:5555]");
+    }
+
     async fn two_joined(cluster: &str) -> (Transport, Transport) {
         let a = Transport::new(&stack_xml(0, "")).await.unwrap();
         a.connect(cluster).await.unwrap();
         a.mark_started();
-        let a_port = physical_port(a.physical_address());
+        let a_port = physical_port(&a.physical_address());
         let b = Transport::new(&stack_xml(0, &format!("127.0.0.1[{a_port}]"))).await.unwrap();
         b.connect(cluster).await.unwrap();
         b.mark_started();
@@ -386,11 +395,11 @@ mod tests {
     #[tokio::test]
     async fn fire_and_forget_arrives_with_the_real_payload_bytes() {
         let (a, b) = two_joined("FireForget").await;
-        let b_addr = b.local_address().clone();
+        let b_addr = b.local_address();
         a.send_fire_and_forget(Some(b_addr), b"do-this".to_vec()).await.unwrap();
 
         let cmd = tokio::time::timeout(Duration::from_secs(2), b.recv_command()).await.unwrap().unwrap();
-        assert_eq!(cmd.from, *a.local_address());
+        assert_eq!(cmd.from, a.local_address());
         assert_eq!(cmd.body, b"do-this");
         assert!(cmd.reply_to.is_none(), "a SINGLE_MESSAGE never expects a reply");
 
@@ -406,7 +415,7 @@ mod tests {
         let a = Transport::new(&stack_xml(0, "")).await.unwrap();
         a.connect("SelfSend").await.unwrap();
         a.mark_started();
-        let self_addr = a.local_address().clone();
+        let self_addr = a.local_address();
 
         a.send_fire_and_forget(Some(self_addr), b"echo".to_vec()).await.unwrap();
         let result = tokio::time::timeout(Duration::from_millis(300), a.recv_command()).await;
@@ -422,7 +431,7 @@ mod tests {
     #[tokio::test]
     async fn a_correlated_request_is_answered_and_completes_the_callers_future() {
         let (a, b) = two_joined("Correlated").await;
-        let b_addr = b.local_address().clone();
+        let b_addr = b.local_address();
 
         let a_task = tokio::spawn({
             let a = std::sync::Arc::new(a);
@@ -460,13 +469,13 @@ mod tests {
         let a = Transport::new(&stack_xml(0, "")).await.unwrap();
         a.connect("BeforeStart").await.unwrap();
         a.mark_started();
-        let a_port = physical_port(a.physical_address());
+        let a_port = physical_port(&a.physical_address());
 
         let b = Transport::new(&stack_xml(0, &format!("127.0.0.1[{a_port}]"))).await.unwrap();
         b.connect("BeforeStart").await.unwrap();
         // Deliberately no b.mark_started().
 
-        let b_addr = b.local_address().clone();
+        let b_addr = b.local_address();
         let result = tokio::time::timeout(Duration::from_secs(2), a.send_request(b_addr, b"cmd".to_vec(), DeliverOrder::None))
             .await
             .unwrap()
@@ -489,7 +498,7 @@ mod tests {
         let a = Transport::new(&stack_xml(0, "")).await.unwrap();
         a.connect("SelfCorrelated").await.unwrap();
         a.mark_started();
-        let self_addr = a.local_address().clone();
+        let self_addr = a.local_address();
 
         // `send_request` would await forever (never answered) — send the same wire shape directly
         // instead, so the test can assert "never invoked" with a timeout rather than hang.
@@ -526,7 +535,7 @@ mod tests {
         }
 
         let (a, b) = two_joined("FlagCheck").await;
-        let b_addr = b.local_address().clone();
+        let b_addr = b.local_address();
 
         let seen_request_flags = Arc::new(AtomicI16::new(0));
         let recorder = ProtocolClass::instance("FLAG_RECORDER", Arc::new(FlagRecorder(seen_request_flags.clone())));
