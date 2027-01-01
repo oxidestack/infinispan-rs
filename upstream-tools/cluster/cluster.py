@@ -32,6 +32,9 @@ Every member answers one line per command (ClusterMember.java and examples/clust
   owners <key> -> OWNERS <primary> <backup>... (Java members only)
   size -> SIZE <local entries>             topology -> TOPOLOGY <id> <phase> <members> <owners hash>
   view -> VIEW <members of the cluster view>
+  stream count|iterate <prefix|-> <key|name|-> -> OK <results> [<sum of their Java hash codes>]
+      over entrySet().stream(), filtered on the values' prefix and mapped to the key or the value's name
+  sopen <prefix|-> <map> -> OK <read>       sdrain -> OK <results> <sum>: one iteration, read in two parts
   leave -> LEFT
 A key written as @id is a message of the registered schema, any other a string.
 """
@@ -136,6 +139,21 @@ class Member:
         self.process.wait(timeout=TIMEOUT)
         self.reader.join(timeout=TIMEOUT)
         self.log.close()
+
+
+def java_hash(s):
+    h = 0
+    for c in s:
+        h = (31 * h + ord(c)) & 0xFFFFFFFF
+    return h
+
+
+def signed(h):
+    h &= 0xFFFFFFFF
+    return h - (1 << 32) if h >= 1 << 31 else h
+
+
+STREAMS = (("-", "-"), ("v1", "-"), ("v1", "key"), ("-", "name"), ("v2", "name"))
 
 
 class Cluster:
@@ -360,11 +378,43 @@ class Cluster:
                     if selected:
                         member.expect(f"where {prefix}_{level}", "OK " + ";".join(selected))
 
+    def results(self, filtered, mapped):
+        """What a stream over the whole cache gives: its count and the sum of the results' hash codes."""
+        entries = [(f"{prefix}{i}", f"v{i}") for prefix, n in self.filled.items() for i in range(n)]
+        entries += [(key, value) for key, value in self.single.items() if value is not None]
+        if filtered != "-":
+            entries = [e for e in entries if e[1].startswith(filtered)]
+        results = [k if mapped == "key" else v if mapped == "name" else f"{k}={v}" for k, v in entries]
+        return len(results), signed(sum(map(java_hash, results)))
+
+    def streams(self):
+        """Every member, Java or Rust, starts each stream and gets every result once."""
+        for filtered, mapped in STREAMS:
+            count, total = self.results(filtered, mapped)
+            for member in self.members.values():
+                member.expect(f"stream count {filtered} {mapped}", f"OK {count}")
+                member.expect(f"stream iterate {filtered} {mapped}", f"OK {count} {total}")
+
+    def held_streams(self, what, change):
+        """Every member reads part of an iteration, `change` changes the members, and each that stayed reads the rest:
+        every entry once."""
+        for member in self.members.values():
+            member.expect("sopen - -", "OK 50")
+        opened = dict(self.members)
+        change()
+        self.stable()
+        count, total = self.results("-", "-")
+        stayed = [m for name, m in opened.items() if self.members.get(name) is m]
+        for member in stayed:
+            member.expect("sdrain", f"OK {count} {total}")
+        print(f"PASS iterations of {[m.name for m in stayed]} held through {what}: {count} entries each", flush=True)
+
     def step(self, what):
         topology = self.verify()
         self.exchange()
         self.batches()
         self.verify()
+        self.streams()
         print(f"PASS {what}: topology {topology}, {len(self.members)} members, {self.entries()} entries", flush=True)
 
 
@@ -381,13 +431,13 @@ def scenario(cluster):
         cluster.schema()
     cluster.executor()
     cluster.backpressure()
-    cluster.leave("java2")
+    cluster.held_streams("a Java member's leave", lambda: cluster.leave("java2"))
     cluster.step("a Java member left")
-    cluster.start("java2")
+    cluster.held_streams("a Java member's join", lambda: cluster.start("java2", churn=False))
     cluster.step("it joined again")
-    cluster.leave("rs")
+    cluster.held_streams("the Rust member's leave", lambda: cluster.leave("rs"))
     cluster.step("the Rust member left")
-    cluster.start("rs")
+    cluster.held_streams("the Rust member's join", lambda: cluster.start("rs", churn=False))
     cluster.step("it joined again")
     cluster.leave("java1")
     cluster.step("the Java coordinator left")
@@ -418,7 +468,7 @@ def locations(cluster):
 def kills(cluster):
     """Members that vanish without leaving, from rs, java1, java2 in that join order: a member of either kind, then a
     coordinator of either kind."""
-    cluster.kill("java2")
+    cluster.held_streams("a Java member's kill", lambda: cluster.kill("java2"))
     cluster.step("a Java member was killed")
     cluster.start("java2")
     cluster.step("it joined again")
@@ -426,7 +476,7 @@ def kills(cluster):
     cluster.step("the Rust coordinator left")
     cluster.start("rs")
     cluster.step("the Rust member joined again")
-    cluster.kill("rs")
+    cluster.held_streams("the Rust member's kill", lambda: cluster.kill("rs"))
     cluster.step("the Rust member was killed")
     cluster.start("rs")
     cluster.step("it joined again")

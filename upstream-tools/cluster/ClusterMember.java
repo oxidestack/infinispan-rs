@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.infinispan.Cache;
+import org.infinispan.CacheStream;
 import org.infinispan.configuration.cache.CacheMode;
 import org.infinispan.configuration.cache.ConfigurationBuilder;
 import org.infinispan.configuration.global.GlobalConfigurationBuilder;
@@ -53,6 +54,7 @@ public class ClusterMember {
         // Reads of this member's own copy: what state transfer and replication left here, with no remote get.
         Cache<Object, AppTypes.Item> local = cache.getAdvancedCache().withFlags(Flag.CACHE_MODE_LOCAL);
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in));
+        Held held = null;
         for (String line; (line = in.readLine()) != null; ) {
             String[] p = line.split(" ");
             try {
@@ -101,6 +103,27 @@ public class ClusterMember {
                         int n = Integer.parseInt(p[2]), bad = 0;
                         for (int i = 0; i < n; i++) if (!("v" + i).equals(name(local.get(key(p[1] + i))))) bad++;
                         say("BAD " + bad);
+                    }
+                    case "stream" -> {
+                        try (var s = stream(cache, p[2], p[3])) {
+                            if (p[1].equals("count")) {
+                                say("OK " + s.count());
+                            } else {
+                                Held all = new Held(s.iterator());
+                                all.read(Integer.MAX_VALUE);
+                                say("OK " + all.count + " " + all.hash);
+                            }
+                        }
+                    }
+                    case "sopen" -> {
+                        held = new Held(stream(cache, p[1], p[2]).iterator());
+                        held.read(50);
+                        say("OK " + held.count);
+                    }
+                    case "sdrain" -> {
+                        held.read(Integer.MAX_VALUE);
+                        say("OK " + held.count + " " + held.hash);
+                        held = null;
                     }
                     case "size" -> say("SIZE " + cache.getAdvancedCache().getDataContainer().size());
                     case "view" -> say("VIEW " + cm.getMembers().size());
@@ -163,6 +186,37 @@ public class ClusterMember {
         } catch (Exception e) {
             return e.toString();
         }
+    }
+
+    /** {@code cache.entrySet().stream()}, filtered on the values' prefix or {@code -}, mapped to {@code key}, {@code name} or {@code -}. */
+    @SuppressWarnings("unchecked")
+    static CacheStream<Object> stream(Cache<Object, AppTypes.Item> cache, String filter, String map) {
+        CacheStream<java.util.Map.Entry<Object, AppTypes.Item>> s = cache.entrySet().stream().distributedBatchSize(7);
+        if (!filter.equals("-")) s = s.filter(new AppTypes.EntryNamed(filter));
+        return map.equals("-") ? (CacheStream<Object>) (CacheStream<?>) s : s.map(new AppTypes.EntryPart(map.equals("name")));
+    }
+
+    /** How many results an iteration gave, and the sum of their hash codes. */
+    static final class Held {
+        final java.util.Iterator<Object> results;
+        int count, hash;
+
+        Held(java.util.Iterator<Object> results) {
+            this.results = results;
+        }
+
+        void read(int n) {
+            for (int i = 0; i < n && results.hasNext(); i++) {
+                Object r = results.next();
+                String s = r instanceof java.util.Map.Entry<?, ?> e ? written(e.getKey()) + "=" + name((AppTypes.Item) e.getValue()) : written(r);
+                count++;
+                hash += s.hashCode();
+            }
+        }
+    }
+
+    static String written(Object o) {
+        return o instanceof AppTypes.Key k ? "@" + k.id : (String) o;
     }
 
     /** {@code <prefix>0}.. with the values {@code fill} writes. */
