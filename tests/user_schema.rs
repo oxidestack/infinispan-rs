@@ -246,9 +246,12 @@ fn an_unregistered_type_is_refused_as_java_refuses_it() {
 }
 
 #[test]
-fn a_type_id_is_registered_once() {
-    let mut s = schema();
-    assert!(s.message::<Item>().is_err());
+fn a_type_keeps_every_role_it_is_registered_in() {
+    let mut s = Schema::default();
+    s.function::<Upper>().unwrap();
+    s.consumer::<Upper>().unwrap();
+    let wire = UserValue::of(&Upper("a".into())).unwrap();
+    assert!(s.read_function(&wire).is_ok() && s.read_consumer(&wire).is_ok());
 }
 
 struct Upper(String);

@@ -1,13 +1,15 @@
 //! The codec cases of ProtoStream's
 //! `integrationtests/src/test/java/org/infinispan/protostream/integrationtests/processor/marshaller/GeneratedMarshallerTest.java`:
 //! codecs written as the annotation processor generates them, held to the bytes of the generated ones. The rest of
-//! that class tests the processor's own checks, the schema registry and JSON.
+//! that class tests the processor's own checks and JSON; of the schema registry, that a schema can be registered twice.
 
 mod protostream_support;
 
+use infinispan::commands::object::UserValue;
+use infinispan::marshall::schema::Schema;
 use infinispan::protostream::types::Uuid;
 use infinispan::protostream::{Message, Result, TagReader, TagWriter};
-use protostream_support::{unwrap, upstream, wrap};
+use protostream_support::{X, unwrap, upstream, wrap};
 
 /// `model.SimpleEnum`, by number.
 const FIRST: i32 = 0;
@@ -280,4 +282,13 @@ fn proto3_allow_null_fields() {
         "allow_nulls_record.wrapped",
     );
     assert_eq!(SimpleRecord::read(&body).unwrap(), SimpleRecord::default());
+}
+
+#[test]
+fn test_register_twice() {
+    let mut schema = Schema::default();
+    schema.comparable::<X>().unwrap();
+    schema.comparable::<X>().unwrap();
+    let x = UserValue::of(&X { f1: Some(1), f2: None }).unwrap();
+    assert_eq!(schema.equals(&x, &x.clone()), Some(true));
 }
