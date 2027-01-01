@@ -285,6 +285,19 @@ async fn a_dropped_iterator_closes_what_it_holds_open() {
     eventually("the iteration is closed", || open() == 0).await;
 }
 
+/// `PublisherHandler`'s view listener: nobody will ask for the rest of an iteration whose originator left.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_iteration_whose_originator_left_is_dropped() {
+    let c = ReplCluster::start_with(3, &[CACHE], configure(1)).await;
+    fill(&c, 100).await;
+    let mut i = c.cache(2, CACHE).entry_stream().distributed_batch_size(1).iterator();
+    i.next().await.unwrap().unwrap();
+    let open = || (0..2).map(|n| c.cache(n, CACHE).engine().open_publishers()).sum::<usize>();
+    assert_eq!(open(), 1);
+    c.kill_node(2);
+    eventually("the iteration is dropped", || open() == 0).await;
+}
+
 /// `DistributedStreamRehashTest`: a member joins and one leaves while two members iterate and count. The iterations
 /// are half way when the members change, and read on while segments move.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

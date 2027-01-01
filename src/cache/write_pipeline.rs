@@ -1393,9 +1393,11 @@ impl CacheEngine {
     }
 
     /// The members of a new topology's write hash: backups that left are no longer waited for
-    /// (`StateConsumerImpl`: `commandAckCollector.onMembersChange`).
+    /// (`StateConsumerImpl`: `commandAckCollector.onMembersChange`), and the iterations of originators that left are
+    /// dropped (`PublisherHandler`'s view listener).
     pub(crate) fn members_changed(&self, members: &[Address]) {
         self.acks.members_changed(members);
+        self.drop_departed_publishers();
     }
 
     /// `ClusteredGetCommand.invokeAsync`: a local read of the entry. A node that does not read the key's segment

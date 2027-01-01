@@ -350,7 +350,7 @@ impl CacheEngine {
         let answer = iteration.batch(self)?;
         let consumer = iteration.pipeline.consumer.clone();
         let mut open = self.publishers.open.lock().unwrap();
-        // an originator that left will not ask for the rest
+        // `drop_departed_publishers` may have run before this one was here
         open.retain(|(from, _), _| members.contains(from));
         let id = (origin.clone(), c.request_id);
         if answer.complete {
@@ -441,6 +441,12 @@ impl CacheEngine {
             }
         };
         Ok(Some(Response::Successful(Some(Box::new(value)))))
+    }
+
+    /// `PublisherHandler`'s view listener: drops the iterations of originators that left.
+    pub(crate) fn drop_departed_publishers(&self) {
+        let members = self.members();
+        self.publishers.open.lock().unwrap().retain(|(from, _), _| members.contains(from));
     }
 
     /// How many iterations other nodes, and this one, hold open here.
