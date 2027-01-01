@@ -3,7 +3,6 @@
 //! `ByteString` (length byte + UTF-8), then the command's parameters. A data write travels inside a
 //! `SingleRpcCommand` (id 1, `commands/remote/SingleRpcCommand.java:50-57`: `writeObject(command)`).
 
-use super::compute_function::ShippedFunction;
 use super::object::{CacheObject, UserValue};
 use crate::marshall::marshall_util::{marshall_size, unmarshall_size};
 use crate::statetransfer::chunk::StateChunk;
@@ -190,9 +189,7 @@ impl CacheRpcCommand {
                 WriteCommand::Put(c) => add(&mut out, &[&c.key, &c.value]),
                 WriteCommand::Compute(c) => {
                     add(&mut out, &[&c.key]);
-                    if let ShippedFunction::User(f) = &c.function.function {
-                        out.push(f);
-                    }
+                    out.push(&c.function.function);
                 }
                 WriteCommand::Replace(c) => add(&mut out, &[&c.key, &c.old_value, &c.new_value]),
                 WriteCommand::Remove(c) => add(&mut out, &[&c.key, &c.value]),

@@ -30,6 +30,10 @@ incompatible, and an `infinispan-rs = "0.1"` requirement never picks up the 15 p
 where `0.1.x` releases are tagged, until the 15 port is ready to release; `v15` is then merged into `main` and `0.1.x`
 continues on `v14`.
 
+A `compute` ships its function in the wire form of one line or the other. `v14` runs the Java lambda MockServer's
+Infinispan state store sends. `v15` runs no Java lambda: an application registers its functions by type id
+(`marshall::schema::Schema`), on the Java side in a `SerializationContextInitializer`.
+
 Each line builds against its own jgroups line, checked out next to this repository as `../jgroups-rs`: `v14` against
 jgroups' `v5.2` branch, `v15` against its `v5.3`. Cargo refuses the other one, so to build both lines keep two
 directories, each with its own `jgroups-rs`.

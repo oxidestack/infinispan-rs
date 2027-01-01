@@ -796,7 +796,7 @@ impl CacheEngine {
                 if c.compute_if_present && prev.is_none() {
                     return Ok(fail(CacheObject::Null));
                 }
-                let new = c.function.function.apply(&self.cfg.schema, &c.key, prev.as_ref()).map_err(|e| CacheError::Function(e.to_string()))?;
+                let new = self.cfg.schema.read_bi_function(&c.function.function).and_then(|f| f.apply(&c.key, prev.as_ref())).map_err(|e| CacheError::Function(e.to_string()))?;
                 match (prev, new) {
                     (None, None) => Ok(ok(CacheObject::Null, None)),
                     (Some(old), Some(new)) => Ok(ok(

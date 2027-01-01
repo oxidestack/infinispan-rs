@@ -104,8 +104,7 @@ written to.
   `upstream/mockserver` submodule), captured by an interceptor placed after `VersionInterceptor`, and
   marshalled by the real `GlobalMarshaller` as the `SingleRpcCommand` that `RpcManagerImpl` sends.
   The invocation id's address is replaced by a cluster-shaped one (a local cache stamps a
-  `LocalModeAddress`, which cannot be marshalled). Labels: `put:*`, `putIfAbsent:*`, `compute:*` (the real
-  `SerializedLambda` of `InfinispanKeyValueStore.put`, name `lambda$put$ecf05865$1`), `replace:cas`
+  `LocalModeAddress`, which cannot be marshalled). Labels: `put:*`, `putIfAbsent:*`, `replace:cas`
   (carries the `NumericVersion` `VersionInterceptor` adds), `remove:*`, `clear`, `clusteredget`, and the
   responses `resp:*` (successful/unsuccessful with a value, null, booleans, `InternalCacheValue`s,
   `TimeoutException`, `OutdatedTopologyException`).
@@ -138,9 +137,6 @@ write command vectors. Labels: `expire:lifespan-string`, `expire:lifespan-versio
 
 ## Mixed-cluster vectors (mixed cluster)
 
-`mixed_cluster_compute_lambda.hex`: the `Cache.compute` lambda (the `LambdaMarshaller` bytes from the lambda tag byte
-to the end of `instantiatedMethodType`, `InfinispanKeyValueStore.put`'s `lambda$put$ecf05865$1`) as it crossed the
-JGroups TCP wire in a cluster of `mockserver/mockserver:clustered-8.0.0` and our node, reassembled from the pcaps
-that `conformance/cluster/tap.py` records (`conformance/cluster/pcap_extract.py --dump`). `captured-java` was sent by
-the Java node (received by ours), `captured-rs` by our node (replayed by the Java backup); both are identical to the
-lambda in `write_commands.hex` `compute:store-put-new`.
+`mixed_cluster_compute_lambda.hex`: a `Cache.compute` lambda (the `LambdaMarshaller` bytes from the lambda tag byte
+to the end of `instantiatedMethodType`) as `mockserver/mockserver:clustered-8.0.0` put it on the JGroups wire. A Rust
+node refuses it.

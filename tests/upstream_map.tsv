@@ -175,9 +175,6 @@ lib::marshall::java_serial::tests::string_value_back_reference_encodes_byte_exac
 lib::marshall::java_serial::tests::string_vectors_round_trip_byte_exact	own	-	-
 lib::marshall::java_serial::tests::versioned_wrapper_round_trips_byte_exact	own	-	-
 lib::marshall::java_serial::tests::write_side_reuses_class_descriptor_and_produces_a_reference	own	-	-
-lib::marshall::lambda::tests::round_trips	own	-	-
-lib::marshall::lambda::tests::round_trips_with_no_captured_args	own	-	-
-lib::marshall::lambda::tests::round_trips_with_null_captured_arg	own	-	-
 lib::marshall::marshall_util::tests::matches_real_java_vectors	own	-	-
 lib::marshall::marshall_util::tests::round_trip_property	adapted	MarshallUtilTest#testPositiveRange	fixed sample of values and no encoded byte count assertions
 lib::marshall::marshall_util::tests::string_uuid_enum_round_trip	adapted	MarshallUtilTest#testEnum,MarshallUtilTest#testUUID	one value and null each, UUID only with the null check, plus strings
@@ -252,7 +249,6 @@ network_bytes::a_huge_or_negative_segment_set_is_a_decode_error	own	-	-
 network_bytes::a_negative_length_is_a_decode_error	own	-	-
 network_bytes::a_truncated_address_is_a_decode_error	own	-	-
 network_bytes::a_truncated_frame_is_an_error	own	-	-
-network_bytes::a_version_at_the_largest_long_wraps_as_javas_does	own	-	-
 network_bytes::a_write_for_a_segment_the_cache_does_not_have_is_answered_with_an_exception	own	-	-
 network_bytes::an_all_null_array_that_costs_nothing_on_the_wire_is_bounded	own	-	-
 network_bytes::an_exception_nested_without_end_is_an_error	own	-	-
@@ -316,13 +312,13 @@ protostream_wrapping_test::test_marshall_string	adapted	WrappingTest#testMarshal
 protostream_wrapping_test::test_marshall_user_list	adapted	WrappingTest#testMarshallUserList	hand-written codecs and Value variants stand for the Java classes and marshallers
 repl_command_retry_test::test_retry_after_join_non_transactional	ported	ReplCommandRetryTest#testRetryAfterJoinNonTransactional	-
 repl_write_path::clear_from_any_node_empties_every_node	own	-	-
-repl_write_path::compute_with_the_mockserver_lambda_increments_the_version_everywhere	own	-	-
+repl_write_path::compute_applies_a_registered_function_once_on_every_node	own	-	-
 repl_write_path::flow::a_failed_conditional_write_is_not_broadcast_and_answers_unsuccessful	own	-	-
 repl_write_path::flow::a_non_primary_originator_forwards_then_the_primary_broadcasts_to_everyone_else	own	-	-
 repl_write_path::flow::a_primary_originator_sends_only_the_backup_broadcast	own	-	-
 repl_write_path::flow::clear_is_broadcast_by_the_originator_without_a_primary	own	-	-
 repl_write_path::java_peer::a_java_primary_command_is_answered_like_java_answers	own	-	-
-repl_write_path::java_peer::a_rust_backup_re_executes_a_java_put_compute_replace_and_remove	own	-	-
+repl_write_path::java_peer::a_rust_backup_re_executes_a_java_put_replace_and_remove	own	-	-
 repl_write_path::put_from_every_node_reaches_every_node	own	-	-
 repl_write_path::put_if_absent_returns_the_existing_value_and_keeps_it	own	-	-
 repl_write_path::reads_are_local_and_streams_cover_the_whole_cache	own	-	-
@@ -417,12 +413,10 @@ version_aware_marshaller::string_from_java_bytes	adapted	VersionAwareMarshallerT
 version_aware_marshaller::transient_internal_cache_values_match_java	own	-	-
 write_commands_wire::blob_and_plain_string_values_round_trip	own	-	-
 write_commands_wire::clustered_get_matches_java	own	-	-
-write_commands_wire::compute_command_with_the_mockserver_lambda_matches_java	own	-	-
+write_commands_wire::a_java_lambda_is_refused	own	-	-
 write_commands_wire::every_command_vector_decodes_and_reencodes_byte_for_byte	own	-	-
 write_commands_wire::put_commands_match_java	own	-	-
 write_commands_wire::replace_remove_and_clear_match_java	own	-	-
-write_commands_wire::the_compute_lambda_captured_from_the_mixed_cluster_wire_matches_both_encoders	own	-	-
-write_commands_wire::the_compute_lambda_runs_its_rust_equivalent	own	-	-
 write_commands_wire::write_responses_match_java	own	-	-
 protostream_marshalling_test::test_marshall_user_using_byte_array	adapted	MarshallingTest#testMarshallUserUsingByteArray	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector
 protostream_marshalling_test::test_marshall_account	adapted	MarshallingTest#testMarshallAccount	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector; a fixed creation date

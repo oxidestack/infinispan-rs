@@ -5,15 +5,13 @@ mod common;
 
 use common::{unhex, vector_lines};
 use infinispan::cache::testing::ReplCluster;
-use infinispan::cache::versioned::VersionedWrapper;
-use infinispan::commands::object::CacheObject;
 use infinispan::commands::rpc::{CacheRpcCommand, CacheRpcPayload};
 use infinispan::commands::write::WriteCommand;
 use infinispan::marshall::global::read_nullable;
 use infinispan::marshall::java_serial::decode_stream;
 use infinispan::marshall::marshall_util::unmarshall_size;
-use infinispan::marshall::primitives::{ByteReader, PrimitiveValue};
-use infinispan::marshall::{Error, lambda};
+use infinispan::marshall::primitives::ByteReader;
+use infinispan::marshall::Error;
 use infinispan::statetransfer::int_set::{IntSet, IntSetClass};
 use infinispan::topology::commands::TopologyCommand;
 use infinispan::topology::messages::Response;
@@ -80,10 +78,6 @@ fn a_negative_length_is_a_decode_error() {
     // ID_ARRAY, large, all null, Object[], length -1
     let bytes = [6, 0xc0 | 0x28 | 7, 0, 0xff, 0xff, 0xff, 0xff];
     assert!(matches!(read_nullable(&mut ByteReader::new(&bytes)), Err(Error::Malformed(_))));
-    // lambda with 2^31-1 captured arguments
-    let mut b = vec![0u8; 4 * 7 + 4 + 4];
-    b.extend([0x7f, 0xff, 0xff, 0xff, 0x0f]);
-    assert!(lambda::read(&mut ByteReader::new(&b)).is_err());
 }
 
 #[test]
@@ -141,15 +135,6 @@ fn a_deep_or_self_multiplying_java_stream_is_a_decode_error() {
         copies.extend([0x71, 0x00, 0x7e, 0x00, 0x01]);
     }
     assert!(decode_stream(&copies).is_err());
-}
-
-#[test]
-fn a_version_at_the_largest_long_wraps_as_javas_does() {
-    let wrapped = VersionedWrapper::encode_object(&CacheObject::Primitive(PrimitiveValue::IntObj(7)), i64::MAX).unwrap();
-    let put = infinispan::commands::compute_function::CacheLambda::mockserver_put(CacheObject::string("v"));
-    let next = put.apply(Some(&CacheObject::User(wrapped))).unwrap().unwrap();
-    let CacheObject::User(u) = next else { panic!("not a wrapper") };
-    assert_eq!(VersionedWrapper::decode(u.bytes()).unwrap().version, i64::MIN);
 }
 
 #[tokio::test(flavor = "multi_thread")]
