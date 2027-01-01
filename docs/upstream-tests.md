@@ -305,7 +305,7 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/rehash/ConcurrentNonOverlappingLeaveTest` | in | no test methods | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/ConcurrentOverlappingLeaveTest` | in | no test methods | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/ConsistencyStressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
-| `core/distribution/rehash/DataLossOnJoinOneOwnerTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/DataLossOnJoinOneOwnerTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/DistributionRehashSCI` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/distribution/rehash/L1StateTransferRemovesValueTest` | out | - | L1 cache |
 | `core/distribution/rehash/NonTxBackupOwnerBecomingPrimaryOwnerTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
@@ -321,7 +321,7 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/rehash/PessimisticStateTransferLocksTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/distribution/rehash/RehashAfterJoinWithPreloadTest` | out | - | persistence stores |
 | `core/distribution/rehash/RehashAfterPartitionMergeTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/distribution/rehash/RehashCompletedOnJoinTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/RehashCompletedOnJoinTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/RehashLeaveTestBase` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/distribution/rehash/RehashStressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
 | `core/distribution/rehash/RehashTestBase` | in | partial 1/2 | distributed (DIST_SYNC) reads, writes and rebalance |
@@ -335,8 +335,8 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/rehash/StateTransferOverwritingValueTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/TxL1StateTransferOverwriteTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/distribution/rehash/TxNonL1StateTransferOverwriteTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
-| `core/distribution/rehash/WorkDuringJoinTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/distribution/rehash/WriteOperationDuringLeaverTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/WorkDuringJoinTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/WriteOperationDuringLeaverTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/XAResourceAdapter` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/distribution/topologyaware/TopologyAwareChFunctionalTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/topologyaware/TopologyAwareConsistentHashFactoryTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
@@ -839,7 +839,7 @@ needs the sources: `git submodule update --init`.
 | `core/statetransfer/OutboundTransferTaskTest` | in | not yet | state transfer |
 | `core/statetransfer/PerCacheRebalancePolicyJmxTest` | out | - | JMX only |
 | `core/statetransfer/PrepareTimeoutTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
-| `core/statetransfer/PutAllDuringJoinTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/statetransfer/PutAllDuringJoinTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/statetransfer/ReadAfterLosingOwnershipTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/statetransfer/ReadAfterLostDataTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/statetransfer/RebalancePolicyJmxTest` | out | - | JMX only |
@@ -857,7 +857,7 @@ needs the sources: `git submodule update --init`.
 | `core/statetransfer/StateTransferDistSharedCacheLoaderFunctionalTest` | out | - | persistence stores |
 | `core/statetransfer/StateTransferExpiredStoreTest` | out | - | persistence stores |
 | `core/statetransfer/StateTransferFunctionalTest` | in | adapted | state transfer |
-| `core/statetransfer/StateTransferLargeObjectTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/statetransfer/StateTransferLargeObjectTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/statetransfer/StateTransferPessimisticTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/statetransfer/StateTransferRestart2Test` | in | not yet | state transfer |
 | `core/statetransfer/StateTransferRestartTest` | in | not yet | state transfer |
