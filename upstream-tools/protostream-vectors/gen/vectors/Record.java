@@ -80,6 +80,7 @@ public final class Record {
       wrapped();
       types();
       messages();
+      Upstream.record();
    }
 
    // ---- TagWriterImpl, one method call per line ----
