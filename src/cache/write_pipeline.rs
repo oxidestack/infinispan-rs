@@ -995,10 +995,15 @@ impl CacheEngine {
         }
     }
 
-    /// `ClusteredGetCommand.invokeAsync`: a local read of the entry.
+    /// `ClusteredGetCommand.invokeAsync`: a local read of the entry. A node that does not read the key's segment
+    /// answers `UnsureResponse` (`BaseDistributionInterceptor.visitGetCommand`).
     fn handle_clustered_get(&self, g: ClusteredGet) -> Option<Response> {
-        if self.current_topology().is_err() {
-            return Some(Response::CacheNotFound);
+        let Ok(topology) = self.current_topology() else { return Some(Response::CacheNotFound) };
+        let segment = g.segment.map_or_else(|| self.segment_of(&g.key), Ok);
+        match segment.and_then(|s| self.distribution(&topology, s)) {
+            Ok(d) if d.read_owners.contains(&self.address()) => {}
+            Ok(_) => return Some(Response::Unsure),
+            Err(e) => return Some(exception_response(&e)),
         }
         // read through the interceptor chain: `EntryFactoryImpl.getFromContainer` peeks (no eviction access)
         let value = self.container.peek(&g.key).map(|e| {
@@ -1033,30 +1038,42 @@ impl CacheEngine {
         if f & (flags::CACHE_MODE_LOCAL | (1 << 9)) != 0 {
             return Ok(self.read_local(key));
         }
-        let topology = self.current_topology()?;
         let segment = self.segment_of(key)?;
-        let dist = self.distribution(&topology, segment)?;
         let me = self.address();
-        if dist.read_owners.contains(&me) {
-            return Ok(self.read_local(key));
-        }
-        for owner in dist.read_owners.iter().filter(|o| **o != me) {
-            let request = CacheRpcCommand {
-                cache_name: self.cfg.name.clone(),
-                payload: CacheRpcPayload::ClusteredGet(ClusteredGet { key: key.clone(), segment: Some(segment), flags: 0, is_write: false, topology_id: topology.topology_id }),
+        let deadline = tokio::time::Instant::now() + self.cfg.remote_timeout;
+        loop {
+            let topology = self.current_topology()?;
+            let dist = self.distribution(&topology, segment)?;
+            if dist.read_owners.contains(&me) {
+                return Ok(self.read_local(key));
             }
-            .to_bytes();
-            match self.transport.invoke(owner, request, self.cfg.remote_timeout).await {
-                Ok(Some(Response::Successful(Some(v)))) => {
-                    if let ResponseValue::InternalCacheValue(icv) = *v {
-                        return Ok(Some(icv.value));
-                    }
+            let mut unsure = false;
+            for owner in dist.read_owners.iter().filter(|o| **o != me) {
+                let request = CacheRpcCommand {
+                    cache_name: self.cfg.name.clone(),
+                    payload: CacheRpcPayload::ClusteredGet(ClusteredGet { key: key.clone(), segment: Some(segment), flags: 0, is_write: false, topology_id: topology.topology_id }),
                 }
-                Ok(Some(Response::Successful(None))) | Ok(None) => return Ok(None),
-                Ok(_) | Err(_) => continue,
+                .to_bytes();
+                match self.transport.invoke(owner, request, self.cfg.remote_timeout).await {
+                    Ok(Some(Response::Successful(Some(v)))) => {
+                        if let ResponseValue::InternalCacheValue(icv) = *v {
+                            return Ok(Some(icv.value));
+                        }
+                    }
+                    Ok(Some(Response::Successful(None))) | Ok(None) => return Ok(None),
+                    Ok(Some(Response::Unsure | Response::CacheNotFound)) => unsure = true,
+                    Ok(_) | Err(_) => continue,
+                }
             }
+            if !unsure {
+                return Ok(None);
+            }
+            // `remoteGetSingleKey`: no owner could tell, so the read runs again, in a newer topology if one came
+            if tokio::time::Instant::now() >= deadline {
+                return Err(CacheError::Timeout(format!("ISPN000476: Timed out waiting for an owner of segment {segment}")));
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        Ok(None)
     }
 
     /// A read of this node's data container. An entry that is expired by this node's clock reads as absent and
@@ -1154,7 +1171,7 @@ fn response_to_outcome(r: Response) -> Result<Outcome, Attempt> {
     match r {
         Response::Successful(v) => Ok(Outcome { value: value(v)?, successful: true }),
         Response::Unsuccessful(v) => Ok(Outcome { value: value(v)?, successful: false }),
-        Response::CacheNotFound => Err(Attempt::Retry),
+        Response::CacheNotFound | Response::Unsure => Err(Attempt::Retry),
         Response::Exception(t) if matches!(t.kind, ExceptionKind::OutdatedTopology { .. }) => Err(Attempt::Retry),
         Response::Exception(t) => Err(Attempt::Fail(exception_error(*t))),
     }

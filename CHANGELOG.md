@@ -29,6 +29,8 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
 - A `ClusteredGet` answer carries when the entry was created and last used, its max idle time and its metadata;
   before, a mortal value was answered as created at 0 and a transient one as never expiring, and a versioned value from a
   Java node was an unknown tag. `InternalCacheValue` gained `metadata`.
+- `UnsureResponse` is read and written (`Response::Unsure`): a node asked for a key of a segment it does not read
+  answers it instead of "no value", and the reader asks again.
 
 ### Other changes
 

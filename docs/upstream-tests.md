@@ -578,7 +578,7 @@ needs the sources: `git submodule update --init`.
 | `core/marshall/exts/DoubleSummaryStatisticsExternalizerTest` | in | not yet | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `core/marshall/exts/IntSummaryStatisticsExternalizerTest` | in | not yet | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `core/marshall/exts/LongSummaryStatisticsExternalizerTest` | in | not yet | wire marshalling (GlobalMarshaller, externalizers, encodings) |
-| `core/marshall/exts/RemoteExceptionExternalizerTest` | in | not yet | wire marshalling (GlobalMarshaller, externalizers, encodings) |
+| `core/marshall/exts/RemoteExceptionExternalizerTest` | in | ported | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `core/marshall/persistence/impl/MarshalledEntryUtil` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/metadata/InternalMetadataTest` | in | not yet | expiration, eviction and the data container |
 | `core/metrics/ClusteredCacheManagerMetricsTest` | out | - | metrics export and tracing |
@@ -1117,7 +1117,7 @@ needs the sources: `git submodule update --init`.
 | `core/util/ActionSequencerUnitTest` | out | - | Java internals the port does not reproduce (component registry, executors, interceptor chain, utility classes) |
 | `core/util/BaseControlledConsistentHashFactory` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/util/BlockingLocalTopologyManager` | out | - | shared base or helper of other classes, no test method of its own |
-| `core/util/ByteStringTest` | in | partial 3/4 | wire marshalling (GlobalMarshaller, externalizers, encodings) |
+| `core/util/ByteStringTest` | in | adapted | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `core/util/ClassFinderTest` | out | - | Java internals the port does not reproduce (component registry, executors, interceptor chain, utility classes) |
 | `core/util/ControlledConsistentHashFactory` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/util/ControlledRpcManager` | out | - | shared base or helper of other classes, no test method of its own |
