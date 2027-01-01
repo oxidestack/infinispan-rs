@@ -558,6 +558,9 @@ dist_write_path::a_grouped_key_is_on_its_groups_owners	own	-	-
 dist_write_path::put_all_writes_every_entry_on_its_owners	own	-	-
 dist_write_path::put_all_writes_every_entry_of_a_replicated_cache_on_every_node	own	-	-
 dist_write_path::a_put_all_waits_for_the_ack_of_every_segment	own	-	-
+put_map_test::test_get_and_put_all	adapted	PutMapReturnValueTest#testGetAndPutAll	reads each key where upstream calls getAll; DIST_SYNC with two owners and REPL_SYNC
+put_map_test::test_put_on_non_owner	adapted	PutMapCommandTest#testPutOnNonOwner	non-transactional, no cache store
+put_map_test::test_put_map_command	adapted	PutMapCommandTest#testPutMapCommand	non-transactional, no cache store
 dist_triangle_wire::acks	own	-	-
 dist_triangle_wire::backup_writes_of_every_single_key_operation	own	-	-
 dist_triangle_wire::put_map_commands_and_their_answer	own	-	-
