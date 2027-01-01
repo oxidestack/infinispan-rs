@@ -733,3 +733,26 @@ async fn a_compute_if_present_gives_the_entry_its_new_lifespan() {
         }
     }
 }
+
+/// `putIfAbsent(key, value, lifespan, unit, maxIdle, unit)` from every node: each owner keeps the entry for that long.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_put_if_absent_keeps_the_entry_for_its_lifespan() {
+    let c = cluster().await;
+    let time = Arc::new(ControlledTimeService::new());
+    for node in 0..3 {
+        c.set_time_service(node, time.clone());
+    }
+    let metadata = Metadata { expiry: Expiry::Expirable { lifespan: 60_000, max_idle: -1 }, version: None };
+    for origin in 0..3 {
+        let key = s(&key_owned_by(&c, 0, 1, origin));
+        let cache = c.cache(origin, CACHE);
+        assert_eq!(cache.put_if_absent_with_metadata(&key, &s("v"), metadata).await.unwrap(), None);
+        assert_eq!(cache.put_if_absent_with_metadata(&key, &s("w"), metadata).await.unwrap(), Some(s("v")));
+        time.advance(59_000);
+        assert_eq!(cache.get(&key).await.unwrap(), Some(s("v")), "originator {origin}");
+        time.advance(2_000);
+        for node in 0..3 {
+            assert_eq!(c.cache(node, CACHE).engine().local_get(&key), None, "originator {origin}, node {node}");
+        }
+    }
+}

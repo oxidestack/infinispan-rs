@@ -168,12 +168,18 @@ impl Cache {
 
     /// `putIfAbsent`: the existing value, or `None` when the value was stored.
     pub async fn put_if_absent(&self, key: &CacheObject, value: &CacheObject) -> Result<Option<CacheObject>, CacheError> {
+        self.put_if_absent_with_metadata(key, value, Metadata::DEFAULT).await
+    }
+
+    /// `putIfAbsent(key, value, lifespan, unit, maxIdle, unit)`: [`Self::put_if_absent`] with the expiration in
+    /// `metadata`.
+    pub async fn put_if_absent_with_metadata(&self, key: &CacheObject, value: &CacheObject, metadata: Metadata) -> Result<Option<CacheObject>, CacheError> {
         let o = self
             .run(WriteCommand::Put(PutKeyValue { internal_metadata: None,
                 key: key.clone(),
                 value: value.clone(),
                 segment: self.engine.segment_of(key)?,
-                metadata: Some(Metadata::DEFAULT),
+                metadata: Some(metadata),
                 value_matcher: ValueMatcher::MatchExpected,
                 invocation_id: self.id(),
                 flags: self.flags,

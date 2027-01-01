@@ -599,3 +599,4 @@ dist_state_transfer_test::test_for_failure	adapted	StateTransferLargeObjectTest#
 groups_ch_functional_test::test_grouper	adapted	GroupsChFunctionalTest#testGrouper	compares segments, and holders with the group owners, where upstream compares owner arrays
 groups_ch_functional_test::test_rehash	adapted	GroupsChFunctionalTest#testRehash	the groups by a grouper where upstream takes @Group
 dist_write_path::a_compute_if_present_gives_the_entry_its_new_lifespan	own	-	-
+dist_write_path::a_put_if_absent_keeps_the_entry_for_its_lifespan	own	-	-
