@@ -1,5 +1,5 @@
-//! `distribution/PutMapReturnValueTest` and `commands/PutMapCommandTest`: `putAll` and `getAndPutAll` on a clustered
-//! cache, in the in-memory cluster, which marshals every command and answer.
+//! `distribution/PutMapReturnValueTest`, `commands/PutMapCommandTest` and `commands/PutMapCommandNonTxTest`: `putAll`
+//! and `getAndPutAll` on a clustered cache, in the in-memory cluster, which marshals every command and answer.
 
 use infinispan::cache::testing::ReplCluster;
 use infinispan::commands::object::CacheObject;
@@ -73,4 +73,41 @@ async fn test_put_map_command() {
             assert_eq!(c.cache(node, CACHE).get(key).await.unwrap(), Some(value.clone()), "node {node}");
         }
     }
+}
+
+/// `PutMapCommandNonTxTest`: a `DIST_SYNC` cache with three owners on three nodes; one entry written from node
+/// `origin`, the primary owner of its key or a backup, is held by every node. `spawned` is the asynchronous form: the
+/// write is a task of its own, as `putAllAsync`'s future.
+async fn put_map_command_non_tx(origin: usize, spawned: bool) {
+    let c = ReplCluster::start_with(3, &[CACHE], |c| c.distributed(3)).await;
+    let key = magic_key(&c, 0, &[]);
+    let (cache, map) = (c.cache(origin, CACHE), vec![(key.clone(), s("value"))]);
+    if spawned {
+        tokio::spawn(async move { cache.put_all(&map).await }).await.unwrap().unwrap();
+    } else {
+        cache.put_all(&map).await.unwrap();
+    }
+    for node in 0..3 {
+        assert_eq!(c.cache(node, CACHE).engine().local_get(&key), Some(s("value")), "node {node}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_put_map_command_sync_on_primary_owner() {
+    put_map_command_non_tx(0, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_put_map_command_async_on_primary_owner() {
+    put_map_command_non_tx(0, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_put_map_command_sync_on_backup_owner() {
+    put_map_command_non_tx(1, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_put_map_command_async_on_backup_owner() {
+    put_map_command_non_tx(1, true).await;
 }

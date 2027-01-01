@@ -408,9 +408,12 @@ async fn a_put_all_waits_for_the_ack_of_every_segment() {
     }
 }
 
+/// Which command sent to which node a [`Hold`] holds.
+type Matches = dyn Fn(&Address, &CacheRpcCommand) -> bool + Send + Sync;
+
 /// Holds the first command `matches` picks until released, then does `then` with it.
 struct Hold {
-    matches: Box<dyn Fn(&Address, &CacheRpcCommand) -> bool + Send + Sync>,
+    matches: Box<Matches>,
     then: Mutex<Option<Intercepted>>,
     taken: AtomicBool,
     held: Semaphore,

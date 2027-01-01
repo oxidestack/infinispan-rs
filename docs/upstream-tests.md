@@ -121,7 +121,7 @@ needs the sources: `git submodule update --init`.
 | `core/commands/GetAllCommandNodeCrashTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/commands/GetAllCommandStressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
 | `core/commands/GetAllCommandTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/commands/PutMapCommandNonTxTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/commands/PutMapCommandNonTxTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/commands/PutMapCommandStressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
 | `core/commands/PutMapCommandTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/commands/StressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
@@ -281,7 +281,7 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/UnicastInvalidationFuncTest` | out | - | L1 cache |
 | `core/distribution/UnknownCacheStartTest` | in | not yet | cache manager and cache configuration |
 | `core/distribution/ZeroCapacityAdministrationTest` | out | - | cluster-wide cache administration at run time |
-| `core/distribution/ZeroCapacityNodeTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/ZeroCapacityNodeTest` | in | partial 1/7 | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/AffinityPartitionerTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/BaseCHPersistenceTest` | out | - | persistent global state (a state directory kept across restarts) |
 | `core/distribution/ch/CapacityFactorsFunctionalTest` | in | adapted | consistent hashing, partitioning, key groups and topology awareness |
@@ -324,7 +324,7 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/rehash/RehashCompletedOnJoinTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/RehashLeaveTestBase` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/distribution/rehash/RehashStressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
-| `core/distribution/rehash/RehashTestBase` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/RehashTestBase` | in | partial 1/2 | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/RehashWithL1Test` | out | - | L1 cache |
 | `core/distribution/rehash/RehashWithSharedStoreTest` | out | - | persistence stores |
 | `core/distribution/rehash/SharedStoreInvalidationDuringRehashTest` | out | - | persistence stores |

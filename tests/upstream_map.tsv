@@ -526,6 +526,13 @@ cluster_executor_wire::an_unregistered_operation_is_refused_as_java_refuses_it	o
 cluster_executor_wire::java_answers	own	-	-
 cluster_executor_wire::an_operation_in_the_wrong_role_is_a_class_cast_exception	own	-	-
 cluster_executor_wire::a_damaged_command_is_answered_with_an_exception	own	-	-
+dist_capacity_test::test_capacity_factors	adapted	CapacityFactorsFunctionalTest#testCapacityFactors	the running cache, on the in-memory cluster
+dist_capacity_test::test_zero_capacity_node_capacity_factors	adapted	ZeroCapacityNodeTest#testCapacityFactors	a capacity factor of 0, not a zero-capacity manager; the DIST_SYNC data with the sync factory only
+dist_rehash_test::test_non_transactional_single_join	adapted	RehashTestBase#testNonTransactional	as SingleJoinTest runs it: writes go on during the join
+dist_rehash_test::test_non_transactional_single_leave	adapted	RehashTestBase#testNonTransactional	as SingleLeaveTest runs it
+dist_rehash_test::test_non_transactional_concurrent_join	adapted	RehashTestBase#testNonTransactional	as ConcurrentJoinTest runs it
+dist_rehash_test::test_non_transactional_concurrent_non_overlapping_leave	adapted	RehashTestBase#testNonTransactional	as ConcurrentNonOverlappingLeaveTest runs it
+dist_rehash_test::test_non_transactional_concurrent_overlapping_leave	adapted	RehashTestBase#testNonTransactional	as ConcurrentOverlappingLeaveTest runs it
 dist_sync_func_test::test_location_consensus	adapted	DistSyncFuncTest#testLocationConsensus	fixed keys instead of random ones
 dist_sync_func_test::test_basic_distribution	adapted	DistSyncFuncTest#testBasicDistribution	the L1 part is not run
 dist_sync_func_test::test_put_from_non_owner	ported	DistSyncFuncTest#testPutFromNonOwner	-
@@ -565,6 +572,10 @@ dist_write_path::a_put_all_with_a_lifespan_expires_on_every_owner	own	-	-
 put_map_test::test_get_and_put_all	adapted	PutMapReturnValueTest#testGetAndPutAll	reads each key where upstream calls getAll; DIST_SYNC with two owners and REPL_SYNC
 put_map_test::test_put_on_non_owner	adapted	PutMapCommandTest#testPutOnNonOwner	non-transactional, no cache store
 put_map_test::test_put_map_command	adapted	PutMapCommandTest#testPutMapCommand	non-transactional, no cache store
+put_map_test::test_put_map_command_sync_on_primary_owner	adapted	PutMapCommandNonTxTest#testPutMapCommandSyncOnPrimaryOwner	the triangle only
+put_map_test::test_put_map_command_async_on_primary_owner	adapted	PutMapCommandNonTxTest#testPutMapCommandAsyncOnPrimaryOwner	a spawned task where upstream takes the future of putAllAsync; the triangle only
+put_map_test::test_put_map_command_sync_on_backup_owner	adapted	PutMapCommandNonTxTest#testPutMapCommandSyncOnBackupOwner	the triangle only
+put_map_test::test_put_map_command_async_on_backup_owner	adapted	PutMapCommandNonTxTest#testPutMapCommandAsyncOnBackupOwner	a spawned task where upstream takes the future of putAllAsync; the triangle only
 dist_triangle_wire::acks	own	-	-
 dist_triangle_wire::backup_writes_of_every_single_key_operation	own	-	-
 dist_triangle_wire::put_map_commands_and_their_answer	own	-	-
