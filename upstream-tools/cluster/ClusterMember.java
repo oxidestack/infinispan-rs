@@ -42,6 +42,19 @@ public class ClusterMember {
                     case "put" -> say("OK " + name(cache.put(key(p[1]), new AppTypes.Item(p[2], 1))));
                     case "remove" -> say("OK " + name(cache.remove(key(p[1]))));
                     case "compute" -> say("OK " + name(cache.compute(key(p[1]), new AppTypes.Append(p[2]))));
+                    case "alien" -> {
+                        // HasPrefix is in this member's schema and not in the Rust member's; a key whose primary is
+                        // the Rust member, so the value arrives there and nowhere else
+                        String k = p[1] + "-0";
+                        for (int i = 1; !cache.getAdvancedCache().getDistributionManager().getCacheTopology()
+                                .getDistribution(k).primary().toString().startsWith("rs"); i++) k = p[1] + "-" + i;
+                        try {
+                            ((Cache<Object, Object>) (Cache) cache).put(k, new AppTypes.HasPrefix("x"));
+                            say("OK accepted");
+                        } catch (Exception e) {
+                            say("OK refused " + unknownTypeId(e));
+                        }
+                    }
                     case "get" -> say("VALUE " + name(local.get(key(p[1]))));
                     case "fill" -> {
                         for (int i = 0; i < Integer.parseInt(p[2]); i++) cache.put(key(p[1] + i), new AppTypes.Item("v" + i, 1));
@@ -71,6 +84,16 @@ public class ClusterMember {
                 e.printStackTrace();
             }
         }
+    }
+
+    /** The type id an "Unknown type id" refusal names, wherever in {@code e}'s causes it is; else {@code e}. */
+    static String unknownTypeId(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String m = String.valueOf(t.getMessage());
+            int at = m.indexOf("Unknown type id : ");
+            if (at >= 0) return m.substring(at + 18).split("\\D")[0];
+        }
+        return e.toString();
     }
 
     /** A key written as {@code @id} is the registered message Key, any other a string. */
