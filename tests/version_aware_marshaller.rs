@@ -184,7 +184,7 @@ fn long_put_key_value_command() {
 
 #[test]
 fn exception_response() {
-    response_round_trip(&Response::Exception { kind: ExceptionKind::Generic(TIMEOUT_EXCEPTION), message: None });
+    response_round_trip(&Response::exception(ExceptionKind::Generic(TIMEOUT_EXCEPTION.into()), None));
 }
 
 #[test]

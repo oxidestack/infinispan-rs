@@ -133,13 +133,13 @@ fn responses_match_java_and_round_trip() {
         ("resp:rebalancing-PENDING", Response::Successful(Some(Box::new(ResponseValue::RebalancingStatus(RebalancingStatus::Pending))))),
         ("resp:rebalancing-IN_PROGRESS", Response::Successful(Some(Box::new(ResponseValue::RebalancingStatus(RebalancingStatus::InProgress))))),
         ("resp:rebalancing-COMPLETE", Response::Successful(Some(Box::new(ResponseValue::RebalancingStatus(RebalancingStatus::Complete))))),
-        ("resp:exception-join", Response::Exception { kind: ExceptionKind::CacheJoinException, message: Some("boom: joining".into()) }),
-        ("resp:exception-cache", Response::Exception { kind: ExceptionKind::CacheException, message: Some("plain failure".into()) }),
+        ("resp:exception-join", Response::exception(ExceptionKind::CacheJoinException, Some("boom: joining".into()))),
+        ("resp:exception-cache", Response::exception(ExceptionKind::CacheException, Some("plain failure".into()))),
         (
             "resp:exception-lifecycle",
-            Response::Exception { kind: ExceptionKind::IllegalLifecycleState, message: None },
+            Response::exception(ExceptionKind::IllegalLifecycleState, None),
         ),
-        ("resp:exception-suspect", Response::Exception { kind: ExceptionKind::SuspectException, message: Some("gone".into()) }),
+        ("resp:exception-suspect", Response::exception(ExceptionKind::SuspectException, Some("gone".into()))),
         ("resp:manager", Response::Successful(Some(Box::new(ResponseValue::ManagerStatus(manager()))))),
     ];
     for (name, r) in resps {

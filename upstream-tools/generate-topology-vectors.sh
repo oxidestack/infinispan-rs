@@ -52,6 +52,7 @@ run gen.WriteCommandVectorGen write_commands.hex
 run gen.StateVectorGen state_transfer.hex
 run gen.ExpiryVectorGen expiry.hex
 run gen.MarshallerValueVectorGen marshaller_values.hex
+run gen.ResponseVectorGen responses.hex
 # GEN-LIST-END
 
 if [[ "$CHECK" == "1" ]]; then

@@ -218,9 +218,9 @@ fn write_responses_match_java() {
         ("resp:unsuccessful-null", Response::Unsuccessful(None)),
         ("resp:icv-immortal", Response::Successful(Some(Box::new(ResponseValue::InternalCacheValue(InternalCacheValue { value: vw("v", 9), mortal: None, transient: None }))))),
         ("resp:icv-mortal", Response::Successful(Some(Box::new(ResponseValue::InternalCacheValue(InternalCacheValue { value: vw("v", 9), mortal: Some((1_700_000_000_123, 10_000)), transient: None }))))),
-        ("resp:exception-timeout", Response::Exception { kind: ExceptionKind::Generic(infinispan::topology::messages::TIMEOUT_EXCEPTION), message: Some("ISPN000299: Unable to acquire lock after 10 seconds for key k and requestor r".into()) }),
-        ("resp:exception-outdated-same", Response::Exception { kind: ExceptionKind::OutdatedTopology { retry_same_topology: true }, message: None }),
-        ("resp:exception-outdated-next", Response::Exception { kind: ExceptionKind::OutdatedTopology { retry_same_topology: false }, message: None }),
+        ("resp:exception-timeout", Response::exception(ExceptionKind::Generic(infinispan::topology::messages::TIMEOUT_EXCEPTION.into()), Some("ISPN000299: Unable to acquire lock after 10 seconds for key k and requestor r".into()))),
+        ("resp:exception-outdated-same", Response::exception(ExceptionKind::OutdatedTopology { retry_same_topology: true }, None)),
+        ("resp:exception-outdated-next", Response::exception(ExceptionKind::OutdatedTopology { retry_same_topology: false }, None)),
         ("resp:unsuccessful-false", Response::Unsuccessful(Some(Box::new(ResponseValue::Boolean(false))))),
     ];
     for (name, r) in cases {

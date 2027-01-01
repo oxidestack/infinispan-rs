@@ -75,10 +75,10 @@ impl StateTransferManager {
             CacheRpcPayload::StateStart(c) => {
                 // the request was sent under a topology this node may not have installed yet
                 if self.lock.topology_future(c.topology_id, self.timeout).await.is_err() {
-                    return Some(Response::Exception {
-                        kind: crate::topology::messages::ExceptionKind::CacheException,
-                        message: Some(format!("Timed out waiting for topology {}", c.topology_id)),
-                    });
+                    return Some(Response::exception(
+                        crate::topology::messages::ExceptionKind::CacheException,
+                        Some(format!("Timed out waiting for topology {}", c.topology_id)),
+                    ));
                 }
                 self.provider.start_outbound_transfer(origin.clone(), c.topology_id, c.segments, true);
                 Some(Response::Successful(None))

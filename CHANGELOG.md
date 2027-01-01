@@ -20,6 +20,12 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
 - A checkout built by path needs jgroups' `v5.3` branch (`0.2.x`) as `../jgroups-rs`, and `0.1` and `0.2` nodes do not
   share a cluster: see [upgrading](docs/guide/upgrading.md).
 
+### Bug fixes
+
+- An exception response with a cause or suppressed exceptions, or of any exception class of
+  `ThrowableExternalizer` but a write skew, is read and written; before, it was refused as malformed.
+  `Response::Exception` now holds a `Throwable`.
+
 ### Other changes
 
 - ProtoStream 5.0.14.Final's codec is ported as the `protostream` module: the tag reader and writer, unknown fields,
