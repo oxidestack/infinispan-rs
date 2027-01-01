@@ -141,14 +141,22 @@ pub const ID_IMMORTAL_VALUE: u8 = 11;
 /// The externalizer id of `MortalCacheValue`.
 pub const ID_MORTAL_VALUE: u8 = 12;
 
-/// `ImmortalCacheValue` / `MortalCacheValue` (`container/entries/*CacheValue.java`, externalizers
-/// ids 11 and 12): what a `ClusteredGetCommand` returns. `PrivateMetadata` is `null`.
+/// The externalizer id of `TransientCacheValue`.
+pub const ID_TRANSIENT_VALUE: u8 = 13;
+/// The externalizer id of `TransientMortalCacheValue`.
+pub const ID_TRANSIENT_MORTAL_VALUE: u8 = 14;
+
+/// `ImmortalCacheValue`, `MortalCacheValue`, `TransientCacheValue` and `TransientMortalCacheValue`
+/// (`container/entries/*CacheValue.java`, externalizers ids 11 to 14): what a `ClusteredGetCommand` returns.
+/// `PrivateMetadata` is `null`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InternalCacheValue {
     /// The value.
     pub value: CacheObject,
-    /// `(created, lifespan)` of a `MortalCacheValue`, milliseconds.
+    /// `(created, lifespan)` of a mortal value, milliseconds.
     pub mortal: Option<(i64, i64)>,
+    /// `(last_used, max_idle)` of a transient value, milliseconds.
+    pub transient: Option<(i64, i64)>,
 }
 
 impl ObjectOutput {
@@ -161,14 +169,19 @@ impl ObjectOutput {
         self.w.write_unsigned_byte(v as u8);
     }
 
-    /// Writes `v` as an `ImmortalCacheValue` or a `MortalCacheValue`.
+    /// Writes `v` with the externalizer of its value class (immortal, mortal, transient or both).
     pub fn write_internal_cache_value(&mut self, v: &InternalCacheValue) {
-        self.write_internal_header(if v.mortal.is_some() { ID_MORTAL_VALUE } else { ID_IMMORTAL_VALUE });
+        self.write_internal_header(match (v.mortal, v.transient) {
+            (None, None) => ID_IMMORTAL_VALUE,
+            (Some(_), None) => ID_MORTAL_VALUE,
+            (None, Some(_)) => ID_TRANSIENT_VALUE,
+            (Some(_), Some(_)) => ID_TRANSIENT_MORTAL_VALUE,
+        });
         self.write_cache_object(&v.value);
         self.write_null(); // PrivateMetadata
-        if let Some((created, lifespan)) = v.mortal {
-            self.write_unsigned_long(created as u64);
-            self.w.write_long(lifespan);
+        for (time, duration) in [v.mortal, v.transient].into_iter().flatten() {
+            self.write_unsigned_long(time as u64);
+            self.w.write_long(duration);
         }
     }
 }
@@ -191,20 +204,27 @@ impl ObjectInput<'_> {
         }
     }
 
-    /// Reads an `ImmortalCacheValue` or a `MortalCacheValue`.
+    /// Reads an `InternalCacheValue` of any of the four value classes without metadata.
     pub fn read_internal_cache_value(&mut self) -> Result<InternalCacheValue> {
         if self.r.read_unsigned_byte()? != crate::topology::wire::ID_INTERNAL {
             return Err(Error::Malformed("InternalCacheValue is not an internal object".into()));
         }
         let id = self.r.read_unsigned_byte()?;
-        if id != ID_IMMORTAL_VALUE && id != ID_MORTAL_VALUE {
+        if !(ID_IMMORTAL_VALUE..=ID_TRANSIENT_MORTAL_VALUE).contains(&id) {
             return Err(Error::UnknownTag { what: "InternalCacheValue externalizer id", value: id as i64 });
         }
         let value = self.read_cache_object()?;
         if self.r.read_unsigned_byte()? != ID_NULL {
             return Err(Error::Malformed("PrivateMetadata is not modelled".into()));
         }
-        let mortal = if id == ID_MORTAL_VALUE { Some((self.read_unsigned_long()? as i64, self.r.read_long()?)) } else { None };
-        Ok(InternalCacheValue { value, mortal })
+        let mortal = match id {
+            ID_MORTAL_VALUE | ID_TRANSIENT_MORTAL_VALUE => Some((self.read_unsigned_long()? as i64, self.r.read_long()?)),
+            _ => None,
+        };
+        let transient = match id {
+            ID_TRANSIENT_VALUE | ID_TRANSIENT_MORTAL_VALUE => Some((self.read_unsigned_long()? as i64, self.r.read_long()?)),
+            _ => None,
+        };
+        Ok(InternalCacheValue { value, mortal, transient })
     }
 }

@@ -9,7 +9,7 @@
 //! internal command/topology/response classes `Ids.java` enumerates. None of those are
 //! modelled here (the `commands` module ports the ones a REPL_SYNC cache needs). [`Value`] therefore only
 //! models `ID_NULL`, `ID_PRIMITIVE` and `ID_ARRAY` (of primitive-dispatchable elements — the only
-//! array shape that needs no registry); `ID_LAMBDA`'s wire format is ported separately in
+//! array shape that needs no registry: `Object[]` and `String[]`); `ID_LAMBDA`'s wire format is ported separately in
 //! [`super::lambda`], and the `ID_UNKNOWN` "user value" path is ported separately in
 //! [`super::wrapped_message`] (both do not depend on the externalizer registry either). Reading an
 //! `ID_INTERNAL`/`ID_EXTERNAL`/`ID_ANNOTATED`/`ID_CLASS` tag returns
@@ -31,10 +31,13 @@ const ID_CLASS: u8 = 0x07;
 /// `GlobalMarshaller.ID_LAMBDA`: a serialized lambda.
 pub const ID_LAMBDA: u8 = 0x08;
 
+// `ClassIds`: the component types an array header can name without writing the class itself.
+const CLASS_ID_OBJECT: u8 = 0;
+const CLASS_ID_STRING: u8 = 1;
+
 const TYPE_MASK: u8 = 0x07;
 const ARRAY_SIZE_MASK: u8 = 0xC0;
 const FLAG_SINGLE_TYPE: u8 = 0x08;
-const FLAG_COMPONENT_TYPE_MATCH: u8 = 0x10;
 const FLAG_ALL_NULL: u8 = 0x20;
 const FLAG_ARRAY_EMPTY: u8 = 0x00;
 const FLAG_ARRAY_SMALL: u8 = 0x40;
@@ -53,13 +56,19 @@ pub enum Value {
     Null,
     /// A primitive, string or primitive array.
     Primitive(PrimitiveValue),
-    /// `ID_ARRAY` of elements that are themselves envelope [`Value`]s (`None` for a null
-    /// element). Since a `Value` has no separate "declared component type" from its elements'
-    /// own runtime type (unlike Java's reflective `Class<?>`), this port always takes
-    /// `FLAG_COMPONENT_TYPE_MATCH` whenever every non-null element shares one
-    /// `PrimitiveValue` discriminant — the common case, and the only one that needs no
-    /// externalizer/class-identifier registry.
-    Array(Vec<Option<Value>>),
+    /// `ID_ARRAY`: the declared component type and elements that are themselves envelope [`Value`]s
+    /// (`None` for a null element).
+    Array(ArrayComponent, Vec<Option<Value>>),
+}
+
+/// The declared component type of an array. Java arrays of other classes name the class in a way this
+/// port does not decode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArrayComponent {
+    /// `Object[]`.
+    Object,
+    /// `String[]`: every element is a string or null.
+    String,
 }
 
 /// `GlobalMarshaller.writeNullableObject`: `ID_NULL` for null, else the value with its type byte.
@@ -77,7 +86,7 @@ fn write_non_nullable(w: &mut ByteWriter, value: &Value) {
             w.write_unsigned_byte(ID_PRIMITIVE);
             w.write_primitive(p);
         }
-        Value::Array(elements) => write_array(w, elements),
+        Value::Array(component, elements) => write_array(w, *component, elements),
     }
 }
 
@@ -107,35 +116,24 @@ fn read_non_nullable(r: &mut ByteReader, tag: u8) -> Result<Value> {
     }
 }
 
-/// `GlobalMarshaller.writeArray` (`:434-570`), restricted to the primitive-dispatchable /
-/// component-type-match / heterogeneous-recursive cases described in the module doc.
-fn write_array(w: &mut ByteWriter, elements: &[Option<Value>]) {
+/// `GlobalMarshaller.writeArray`. Neither `Object` nor `String` has an externalizer, so the header names
+/// the component class by its `ClassIds` number and never sets `FLAG_COMPONENT_TYPE_MATCH`.
+fn write_array(w: &mut ByteWriter, component: ArrayComponent, elements: &[Option<Value>]) {
     w.write_unsigned_byte(ID_ARRAY);
     let len = elements.len();
-
-    if len == 0 {
-        w.write_unsigned_byte(FLAG_ARRAY_EMPTY | ID_PRIMITIVE);
-        write_array_length(w, len);
-        return;
-    }
-
     let single_type = single_primitive_id(elements);
 
     let mut flags = size_flag(len);
-    match single_type {
-        Some(_) => {
-            flags |= FLAG_SINGLE_TYPE | FLAG_COMPONENT_TYPE_MATCH;
-        }
-        None if elements.iter().all(|e| e.is_none()) => {
-            flags |= FLAG_SINGLE_TYPE | FLAG_ALL_NULL;
-        }
-        None => {} // heterogeneous: recurse per element below
+    if single_type.is_some() {
+        flags |= FLAG_SINGLE_TYPE;
+    } else if elements.iter().all(|e| e.is_none()) {
+        flags |= FLAG_SINGLE_TYPE | FLAG_ALL_NULL;
     }
-
-    // Component-type byte: we have no registry, so every declared-component path we can take
-    // ends up at ID_PRIMITIVE (component type match) — matches upstream's own behaviour for
-    // String/boxed-primitive arrays, which are never in the internal/external registries either.
-    w.write_unsigned_byte(flags | ID_PRIMITIVE);
+    w.write_unsigned_byte(flags | ID_CLASS);
+    w.write_unsigned_byte(match component {
+        ArrayComponent::Object => CLASS_ID_OBJECT,
+        ArrayComponent::String => CLASS_ID_STRING,
+    });
     write_array_length(w, len);
 
     match single_type {
@@ -210,16 +208,26 @@ fn single_primitive_id(elements: &[Option<Value>]) -> Option<u8> {
     id
 }
 
-/// `GlobalMarshaller.readArray` (`:741-839`), matching the subset `write_array` produces above.
+/// `GlobalMarshaller.readArray`, for the component types of [`ArrayComponent`].
 fn read_array(r: &mut ByteReader) -> Result<Value> {
     let flags = r.read_unsigned_byte()?;
     let component_type = flags & TYPE_MASK;
-    if component_type != ID_PRIMITIVE {
+    if component_type != ID_CLASS {
         return Err(Error::UnknownTag {
-            what: "array component type (only ID_PRIMITIVE component types are ported — see module docs)",
+            what: "array component type (only class identifiers are ported)",
             value: component_type as i64,
         });
     }
+    let component = match r.read_unsigned_byte()? {
+        CLASS_ID_OBJECT => ArrayComponent::Object,
+        CLASS_ID_STRING => ArrayComponent::String,
+        other => {
+            return Err(Error::UnknownTag {
+                what: "array component class id",
+                value: other as i64,
+            })
+        }
+    };
 
     let masked_size = flags & ARRAY_SIZE_MASK;
     let len = match masked_size {
@@ -231,7 +239,7 @@ fn read_array(r: &mut ByteReader) -> Result<Value> {
     };
 
     if (flags & FLAG_ALL_NULL) != 0 {
-        return Ok(Value::Array(vec![None; len]));
+        return Ok(Value::Array(component, vec![None; len]));
     }
 
     let single_type = (flags & FLAG_SINGLE_TYPE) != 0;
@@ -246,10 +254,9 @@ fn read_array(r: &mut ByteReader) -> Result<Value> {
                 }
             })
             .collect::<Result<Vec<_>>>()?;
-        return Ok(Value::Array(elements));
+        return Ok(Value::Array(component, elements));
     }
 
-    // FLAG_SINGLE_TYPE | FLAG_COMPONENT_TYPE_MATCH, ID_PRIMITIVE component type.
     let elem_tag = r.read_unsigned_byte()?;
     if elem_tag != ID_PRIMITIVE {
         return Err(Error::UnknownTag {
@@ -265,7 +272,7 @@ fn read_array(r: &mut ByteReader) -> Result<Value> {
             )))
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(Value::Array(elements))
+    Ok(Value::Array(component, elements))
 }
 
 #[cfg(test)]
@@ -295,17 +302,17 @@ mod tests {
 
     #[test]
     fn empty_array_round_trips() {
-        round_trip(&Value::Array(vec![]));
+        round_trip(&Value::Array(ArrayComponent::Object, vec![]));
     }
 
     #[test]
     fn all_null_array_round_trips() {
-        round_trip(&Value::Array(vec![None, None, None]));
+        round_trip(&Value::Array(ArrayComponent::String, vec![None, None, None]));
     }
 
     #[test]
     fn single_type_string_array_round_trips() {
-        round_trip(&Value::Array(vec![
+        round_trip(&Value::Array(ArrayComponent::String, vec![
             Some(Value::Primitive(PrimitiveValue::Str("a".into()))),
             Some(Value::Primitive(PrimitiveValue::Str("b".into()))),
             Some(Value::Primitive(PrimitiveValue::Str("c".into()))),
@@ -317,7 +324,7 @@ mod tests {
         // Matches upstream: unlike a plain type mismatch, a null anywhere (short of every
         // element being null) forces the heterogeneous encoding, not just a "mostly single type"
         // one — see `single_primitive_id`'s doc comment.
-        round_trip(&Value::Array(vec![
+        round_trip(&Value::Array(ArrayComponent::String, vec![
             Some(Value::Primitive(PrimitiveValue::Str("a".into()))),
             None,
             Some(Value::Primitive(PrimitiveValue::Str("c".into()))),
@@ -329,12 +336,12 @@ mod tests {
         let elements: Vec<Option<Value>> = (0..300)
             .map(|i| Some(Value::Primitive(PrimitiveValue::IntObj(i))))
             .collect();
-        round_trip(&Value::Array(elements)); // crosses the SMALL/MEDIUM boundary at 256
+        round_trip(&Value::Array(ArrayComponent::Object, elements)); // crosses the SMALL/MEDIUM boundary at 256
     }
 
     #[test]
     fn heterogeneous_array_round_trips() {
-        round_trip(&Value::Array(vec![
+        round_trip(&Value::Array(ArrayComponent::Object, vec![
             Some(Value::Primitive(PrimitiveValue::Str("a".into()))),
             Some(Value::Primitive(PrimitiveValue::IntObj(1))),
             None,
