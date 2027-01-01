@@ -49,6 +49,11 @@ public class StreamCaptureGen {
          scenario("iterate-filter-map-key", () -> drain(stream().distributedBatchSize(2)
                .filter(new AppTypes.EntryNamed("v1")).map(new AppTypes.EntryPart(false))));
          scenario("iterate-map-name", () -> drain(stream().distributedBatchSize(2).map(new AppTypes.EntryPart(true))));
+         scenario("foreach-lifespan", () -> stream().filter(new AppTypes.EntryNamed("v1"))
+               .forEach(new AppTypes.Relifespan(600_000)));
+         scenario("foreach-remove", () -> stream().filter(new AppTypes.EntryNamed("v1"))
+               .map(new AppTypes.EntryPart(false)).forEach(new AppTypes.RemoveKey()));
+         for (int i = 0; i < 12; i++) cache.put("k" + i, new AppTypes.Item("v" + i, 1));
          scenario("iterate-closed", () -> {
             try (CacheStream<?> s = stream().distributedBatchSize(1)) {
                s.iterator().next();

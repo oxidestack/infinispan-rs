@@ -34,6 +34,8 @@ Every member answers one line per command (ClusterMember.java and examples/clust
   view -> VIEW <members of the cluster view>
   stream count|iterate <prefix|-> <key|name|-> -> OK <results> [<sum of their Java hash codes>]
       over entrySet().stream(), filtered on the values' prefix and mapped to the key or the value's name
+  foreach remove <prefix> -> OK             a forEach that removes the keys of the values with this prefix
+  foreach lifespan <prefix> <ms> -> OK      a forEach that gives those entries a lifespan
   sopen <prefix|-> <map> -> OK <read>       sdrain -> OK <results> <sum>: one iteration, read in two parts
   leave -> LEFT
 A key written as @id is a message of the registered schema, any other a string.
@@ -394,17 +396,39 @@ class Cluster:
             for member in self.members.values():
                 member.expect(f"stream count {filtered} {mapped}", f"OK {count}")
                 member.expect(f"stream iterate {filtered} {mapped}", f"OK {count} {total}")
+        self.for_each()
 
-    def held_streams(self, what, change):
-        """Every member reads part of an iteration, `change` changes the members, and each that stayed reads the rest:
-        every entry once."""
+    def for_each(self):
+        """Every member, Java or Rust, starts a `forEach` that writes from the owner of each entry: one removes keys, one
+        shortens lifespans. Afterwards no member sees any of the entries."""
+        self.runs += 1
+        gone = []
+        for name, member in self.members.items():
+            for kind in ("remove", "lifespan"):
+                prefix = f"fe{self.runs}{name}{kind}_"
+                keys = [f"{prefix}{i}" for i in range(30)]
+                for key in keys:
+                    member.expect(f"put {key} {key}", "OK null")
+                member.expect(f"foreach {kind} {prefix}" + (" 1500" if kind == "lifespan" else ""), "OK")
+                gone.append((prefix, keys))
+        time.sleep(2)
         for member in self.members.values():
+            for prefix, keys in gone:
+                member.expect(f"stream count {prefix} -", "OK 0")
+                for key in keys[::7]:
+                    member.expect(f"read {key}", "VALUE null")
+
+    def held_streams(self, what, change, joining=False):
+        """Every member reads part of an iteration, `change` changes the members, and each that stayed reads the rest:
+        every entry once. Through a join only the Rust member holds one: a 15.0.19 member's own iteration, left half
+        read while a member joins, sometimes never ends, in a cluster of Java members alone too."""
+        holders = [m for name, m in self.members.items() if not joining or name == "rs"]
+        for member in holders:
             member.expect("sopen - -", "OK 50")
-        opened = dict(self.members)
         change()
         self.stable()
         count, total = self.results("-", "-")
-        stayed = [m for name, m in opened.items() if self.members.get(name) is m]
+        stayed = [m for m in holders if self.members.get(m.name) is m]
         for member in stayed:
             member.expect("sdrain", f"OK {count} {total}")
         print(f"PASS iterations of {[m.name for m in stayed]} held through {what}: {count} entries each", flush=True)
@@ -433,11 +457,11 @@ def scenario(cluster):
     cluster.backpressure()
     cluster.held_streams("a Java member's leave", lambda: cluster.leave("java2"))
     cluster.step("a Java member left")
-    cluster.held_streams("a Java member's join", lambda: cluster.start("java2", churn=False))
+    cluster.held_streams("a Java member's join", lambda: cluster.start("java2", churn=False), joining=True)
     cluster.step("it joined again")
     cluster.held_streams("the Rust member's leave", lambda: cluster.leave("rs"))
     cluster.step("the Rust member left")
-    cluster.held_streams("the Rust member's join", lambda: cluster.start("rs", churn=False))
+    cluster.start("rs", churn=False)  # no Rust iteration can be open before it
     cluster.step("it joined again")
     cluster.leave("java1")
     cluster.step("the Java coordinator left")

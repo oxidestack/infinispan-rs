@@ -393,10 +393,13 @@ state_transfer_wire::every_entry_kind_keeps_its_timestamps_and_expiry	own	-	-
 state_transfer_wire::several_segments_keep_the_hash_map_order_java_wrote	own	-	-
 state_transfer_wire::start_and_cancel_segments	own	-	-
 stream_dist::a_dropped_iterator_closes_what_it_holds_open	adapted	DistributedStreamIteratorTest#testIteratorClosedWhenPartiallyIteratedRemote	an iterator is closed by dropping it; one entry per batch, not a buffer of them
+stream_dist::a_local_for_each_consumes_what_the_member_holds	own	-	-
 stream_dist::a_local_stream_gives_what_the_member_holds	adapted	DistributedStreamIteratorTest#testLocallyForcedStream	three members of two owners, each checked, and count() too
 stream_dist::a_next_dropped_while_it_waits_closes_the_iteration_it_asked	own	-	-
 stream_dist::every_entry_once_through_a_join_and_a_leave	adapted	DistributedStreamIteratorTest#testNodeLeavesWhileIteratingOverContainerCausingRehashToLoseValues	a member joins and one leaves by itself, neither is killed; the iterations are half read when they do, not blocked in the data container; counts run through both changes
 stream_dist::every_member_iterates_and_counts_every_entry_once	adapted	BaseStreamTest#testObjCount,BaseStreamTest#testObjIterator,BaseStreamTest#testObjMapIterator,BaseStreamIteratorTest#simpleTest,BaseStreamIteratorTest#simpleTestLocalFilter,BaseClusteredStreamIteratorTest#simpleTestIteratorFromOtherNode,BaseClusteredStreamIteratorTest#simpleTestRemoteFilter,DistributedStreamIteratorTest#testIteratorClosedWhenIteratedFully	filters and maps are messages of the schema, not lambdas; one test over one and two owners
+stream_dist::for_each_reaches_every_entry_through_a_join_and_a_leave	own	-	-
+stream_dist::for_each_writes_to_the_cache_from_the_member_that_holds_the_result	adapted	BaseStreamTest#testObjForEachBiConsumer	the consumer removes and rewrites entries, as an application's does
 stream_vectors::every_recorded_frame_is_read_and_written_back	own	-	-
 stream_vectors::the_recorded_frames_say_what_java_was_asked	own	-	-
 sync_cache_listener_test::simple_replication_test	adapted	SyncCacheListenerTest#simpleReplicationTest	no transaction

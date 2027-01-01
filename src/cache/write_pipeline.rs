@@ -1172,7 +1172,7 @@ impl CacheEngine {
         let response = match command.payload {
             CacheRpcPayload::Stream(c) => {
                 let origin = origin.cloned().ok_or_else(|| CacheError::Remote("a stream's command of no node".into()))?;
-                return Ok(self.handle_stream(&origin, c)?.map(|r| Self::response_bytes(&r)));
+                return Ok(self.handle_stream(&origin, c).await?.map(|r| Self::response_bytes(&r)));
             }
             CacheRpcPayload::Single(cmd) => self.handle_remote_write(cmd).await,
             CacheRpcPayload::ClusteredGet(g) => self.handle_clustered_get(g),

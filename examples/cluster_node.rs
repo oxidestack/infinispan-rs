@@ -12,15 +12,18 @@ use infinispan::cache::cluster_node::ClusterNode;
 use infinispan::cache::encoder_cache::Cache;
 use infinispan::cache::stream::{CacheStream, StreamIterator};
 use infinispan::cache::write_pipeline::CacheConfig;
+use infinispan::commands::metadata::{Expiry, Metadata};
 use infinispan::commands::object::{CacheObject, UserValue};
+use infinispan::commands::write::flags;
 use infinispan::commands::stream::StreamItem;
 use infinispan::manager::{CacheManager, ClusterExecutionPolicy, ClusterExecutor};
 use infinispan::marshall::primitives::PrimitiveValue;
-use infinispan::marshall::schema::{BiFunction, EntryFunction, EntryPredicate, JavaHashCode, ManagerFunction, Runnable, Schema};
+use infinispan::marshall::schema::{BiFunction, CacheConsumer, EntryFunction, EntryPredicate, JavaHashCode, ManagerFunction, Runnable, Schema};
 use infinispan::topology::messages::{ExceptionKind, Throwable};
 use infinispan::protostream::{self, Message, TagReader, TagWriter, TypeRef};
 use infinispan::remoting::transport::TransportTopology;
 use infinispan::topology::cache_topology::ConsistentHash;
+use infinispan::topology::support::BoxFuture;
 use infinispan::topology::transport::TopologyTransport;
 
 /// The messages of `AppTypes` that hold one string in field 1.
@@ -91,6 +94,100 @@ impl EntryPredicate for EntryNamed {
 impl EntryFunction for EntryPart {
     fn apply_entry(&self, key: &CacheObject, value: &CacheObject) -> infinispan::marshall::Result<CacheObject> {
         Ok(if self.0 { CacheObject::string(&name(Some(value.clone()))) } else { key.clone() })
+    }
+}
+
+/// `AppTypes.Keep`, which keeps the value it computes on.
+struct Keep;
+
+/// `AppTypes.RemoveKey`, which removes the key a `forEach` gives it.
+struct RemoveKey;
+
+/// `AppTypes.Relifespan`, which gives the entry a `forEach` gives it this many milliseconds to live.
+struct Relifespan(i64);
+
+macro_rules! empty_message {
+    ($name:ident, $id:literal) => {
+        impl Message for $name {
+            const TYPE: TypeRef<'static> = TypeRef::Id($id);
+
+            fn encode(&self, _w: &mut TagWriter) -> protostream::Result<()> {
+                Ok(())
+            }
+
+            fn decode(r: &mut TagReader<'_>) -> protostream::Result<Self> {
+                loop {
+                    match r.read_tag()? {
+                        0 => return Ok($name),
+                        tag => {
+                            r.skip_field(tag)?;
+                        }
+                    }
+                }
+            }
+        }
+    };
+}
+
+empty_message!(Keep, 100020);
+empty_message!(RemoveKey, 100021);
+
+impl Message for Relifespan {
+    const TYPE: TypeRef<'static> = TypeRef::Id(100022);
+
+    fn encode(&self, w: &mut TagWriter) -> protostream::Result<()> {
+        w.write_int64(1, self.0);
+        Ok(())
+    }
+
+    fn decode(r: &mut TagReader<'_>) -> protostream::Result<Self> {
+        let mut millis = 0;
+        loop {
+            match r.read_tag()? {
+                0 => return Ok(Relifespan(millis)),
+                8 => millis = r.read_int64()?,
+                tag => {
+                    r.skip_field(tag)?;
+                }
+            }
+        }
+    }
+}
+
+impl BiFunction for Keep {
+    fn apply(&self, _key: &CacheObject, value: Option<&CacheObject>) -> infinispan::marshall::Result<Option<CacheObject>> {
+        Ok(value.cloned())
+    }
+}
+
+/// `Flag.ZERO_LOCK_ACQUISITION_TIMEOUT, FAIL_SILENTLY, IGNORE_RETURN_VALUES`, as Keycloak's consumers write.
+const SILENTLY: i64 = flags::ZERO_LOCK_ACQUISITION_TIMEOUT | flags::FAIL_SILENTLY | flags::IGNORE_RETURN_VALUES;
+
+impl CacheConsumer for RemoveKey {
+    fn accept<'a>(&'a self, cache: &'a Cache, item: &'a StreamItem) -> BoxFuture<'a, infinispan::marshall::Result<()>> {
+        Box::pin(async move {
+            if let StreamItem::Object(key) = item
+                && let Err(e) = cache.with_flags(SILENTLY).remove(key).await
+            {
+                log::warn!("forEach remove: {e}");
+            }
+            Ok(())
+        })
+    }
+}
+
+impl CacheConsumer for Relifespan {
+    fn accept<'a>(&'a self, cache: &'a Cache, item: &'a StreamItem) -> BoxFuture<'a, infinispan::marshall::Result<()>> {
+        Box::pin(async move {
+            if let StreamItem::Entry(e) = item {
+                let metadata = Metadata { expiry: Expiry::Expirable { lifespan: self.0, max_idle: -1 }, version: None };
+                let keep = UserValue::of(&Keep).map_err(|e| infinispan::marshall::error::Error::Malformed(e.to_string()))?;
+                if let Err(e) = cache.with_flags(SILENTLY).compute_if_present_with_metadata(&e.key, keep, metadata).await {
+                    log::warn!("forEach lifespan: {e}");
+                }
+            }
+            Ok(())
+        })
     }
 }
 
@@ -456,6 +553,14 @@ async fn answer(node: &ClusterNode, cache: &Cache, held: &mut Held, p: &[&str]) 
             seen.read(&mut stream(cache, filter, map)?.iterator(), usize::MAX).await?;
             format!("OK {} {}", seen.count, seen.hash)
         }
+        ["foreach", "remove", prefix] => {
+            stream(cache, prefix, "key")?.for_each(UserValue::of(&RemoveKey)?).await?;
+            "OK".into()
+        }
+        ["foreach", "lifespan", prefix, millis] => {
+            stream(cache, prefix, "-")?.for_each(UserValue::of(&Relifespan(millis.parse()?))?).await?;
+            "OK".into()
+        }
         ["sopen", filter, map] => {
             let mut i = stream(cache, filter, map)?.iterator();
             let mut seen = Results::default();
@@ -508,6 +613,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     schema.runnable::<Record>()?;
     schema.entry_predicate::<EntryNamed>()?;
     schema.entry_function::<EntryPart>()?;
+    schema.bi_function::<Keep>()?;
+    schema.cache_consumer::<RemoveKey>()?;
+    schema.cache_consumer::<Relifespan>()?;
     let schema = Arc::new(schema);
     let stack = std::fs::read_to_string(stack)?;
     let node = ClusterNode::start_with_topology(&stack, cluster, Duration::from_secs(60), schema.clone(), &topology).await?;

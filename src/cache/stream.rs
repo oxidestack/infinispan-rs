@@ -1,5 +1,6 @@
 //! Streams over a cache's entries, `cache.entrySet().stream()` of 15.0.19.Final: `filter` and `map` with the
-//! application's functions, `count()` and an iterator, every entry once while members join and leave.
+//! application's functions, `count()`, an iterator and `forEach` with the cache, every entry once while members join and
+//! leave.
 //!
 //! The node that starts a stream asks, for every segment, an owner that reads it: itself, or the primary
 //! (`ClusterPublisherManagerImpl.determineOwnerToReadFrom`). A node that does not read a segment it is asked for, or
@@ -20,7 +21,8 @@ use crate::commands::object::{CacheObject, UserValue};
 use crate::commands::rpc::{CacheRpcCommand, CacheRpcPayload};
 use crate::commands::stream::{CountResult, EXACTLY_ONCE, InitialPublisher, PublisherResponse, Reduction, StreamCommand, StreamItem, StreamOp};
 use crate::commands::write::flags;
-use crate::marshall::schema::{EntryFunction, EntryPredicate, Function, Predicate, Schema};
+use crate::marshall::schema::{CacheConsumer, EntryFunction, EntryPredicate, Function, Predicate, Schema};
+use super::encoder_cache::Cache;
 use crate::statetransfer::int_set::{IntSet, IntSetClass};
 use crate::ch::address::Address;
 use crate::topology::messages::{Response, ResponseValue};
@@ -44,28 +46,40 @@ enum Stage {
 }
 
 /// The operations of a stream, their functions read once.
-struct Pipeline(Vec<Stage>);
+struct Pipeline {
+    stages: Vec<Stage>,
+    /// what `forEach` runs on the results, its last operation
+    consumer: Option<Arc<dyn CacheConsumer>>,
+}
 
 impl Pipeline {
     fn new(schema: &Schema, ops: &[StreamOp]) -> Result<Self, CacheError> {
         let mut mapped = false;
-        let stages = ops.iter().map(|op| {
+        let mut pipeline = Pipeline { stages: Vec::with_capacity(ops.len()), consumer: None };
+        for op in ops {
+            if pipeline.consumer.is_some() {
+                return Err(CacheError::Unsupported("a stream's operation after its forEach".into()));
+            }
             let stage = match (op, mapped) {
+                (StreamOp::ForEach(f), _) => {
+                    pipeline.consumer = Some(schema.read_cache_consumer(f).map_err(unsupported)?.into());
+                    continue;
+                }
                 (StreamOp::Filter(f), false) => schema.read_entry_predicate(f).map(Stage::EntryFilter),
                 (StreamOp::Filter(f), true) => schema.read_predicate(f).map(Stage::Filter),
                 (StreamOp::Map(f), false) => schema.read_entry_function(f).map(Stage::EntryMap),
                 (StreamOp::Map(f), true) => schema.read_function(f).map(Stage::Map),
             };
             mapped |= matches!(op, StreamOp::Map(_));
-            stage.map_err(unsupported)
-        });
-        stages.collect::<Result<_, _>>().map(Self)
+            pipeline.stages.push(stage.map_err(unsupported)?);
+        }
+        Ok(pipeline)
     }
 
     /// What the stream makes of `entry`: `None` when a filter drops it.
     fn apply(&self, entry: &StoredEntry) -> Result<Option<StreamItem>, CacheError> {
         let mut mapped: Option<CacheObject> = None;
-        for stage in &self.0 {
+        for stage in &self.stages {
             // `new` put the entry stages before the first map and the others after it
             match (stage, &mapped) {
                 (Stage::EntryFilter(p), None) => {
@@ -153,6 +167,9 @@ impl Source {
         Ok(None)
     }
 }
+
+/// A batch, and the consumer its results have yet to go through.
+type Batch = (PublisherResponse, Option<Arc<dyn CacheConsumer>>);
 
 /// An iteration an originator holds open on this node (`PublisherHandler.PublisherState`).
 struct Iteration {
@@ -247,7 +264,7 @@ impl CacheEngine {
     }
 
     /// `PublisherHandler.register`: opens the iteration and answers its first batch.
-    fn open_iteration(&self, origin: &Address, c: InitialPublisher) -> Result<PublisherResponse, CacheError> {
+    fn open_iteration(&self, origin: &Address, c: InitialPublisher) -> Result<Batch, CacheError> {
         let members = self.members();
         let mut iteration = Iteration {
             pipeline: Pipeline::new(&self.cfg.schema, &c.ops)?,
@@ -257,6 +274,7 @@ impl CacheEngine {
             current: None,
         };
         let answer = iteration.batch(self)?;
+        let consumer = iteration.pipeline.consumer.clone();
         let mut open = self.publishers.open.lock().unwrap();
         // an originator that left will not ask for the rest
         open.retain(|(from, _), _| members.contains(from));
@@ -266,23 +284,38 @@ impl CacheEngine {
         } else {
             open.insert(id, Arc::new(Mutex::new(iteration)));
         }
-        Ok(answer)
+        Ok((answer, consumer))
     }
 
     /// `PublisherHandler.getNext`.
-    fn next_batch(&self, origin: &Address, request_id: &str) -> Result<PublisherResponse, CacheError> {
+    fn next_batch(&self, origin: &Address, request_id: &str) -> Result<Batch, CacheError> {
         let id = (origin.clone(), request_id.to_string());
         let iteration = self.publishers.open.lock().unwrap().get(&id).cloned();
         let iteration = iteration.ok_or_else(|| CacheError::Remote(format!("Publisher for requestId {request_id} doesn't exist!")))?;
-        let answer = iteration.lock().unwrap().batch(self);
+        let (answer, consumer) = {
+            let mut iteration = iteration.lock().unwrap();
+            (iteration.batch(self), iteration.pipeline.consumer.clone())
+        };
         if !matches!(&answer, Ok(a) if !a.complete) {
             self.publishers.open.lock().unwrap().remove(&id);
         }
-        answer
+        Ok((answer?, consumer))
     }
 
     fn close_iteration(&self, origin: &Address, request_id: &str) {
         self.publishers.open.lock().unwrap().remove(&(origin.clone(), request_id.to_string()));
+    }
+
+    /// A batch after `forEach`'s consumer ran on each of its results, one after the other (`PeekOperation.mapFlowable`),
+    /// before the originator learns of them.
+    async fn consumed(self: &Arc<Self>, (answer, consumer): Batch) -> Result<PublisherResponse, CacheError> {
+        if let Some(consumer) = consumer {
+            let cache = Cache::new(self.clone());
+            for item in &answer.results {
+                consumer.accept(&cache, item).await.map_err(unsupported)?;
+            }
+        }
+        Ok(answer)
     }
 
     /// `LocalPublisherManager.entryReduction` of a count.
@@ -292,17 +325,23 @@ impl CacheEngine {
         let mut count = 0;
         while let Some((_, entries)) = source.next(self)? {
             for entry in &entries {
-                count += i64::from(pipeline.0.is_empty() || pipeline.apply(entry)?.is_some());
+                count += i64::from(pipeline.stages.is_empty() || pipeline.apply(entry)?.is_some());
             }
         }
         Ok(CountResult { suspected: Some(source.lost), count })
     }
 
     /// The answer to a stream's command from `origin`.
-    pub(crate) fn handle_stream(&self, origin: &Address, command: StreamCommand) -> Result<Option<Response>, CacheError> {
+    pub(crate) async fn handle_stream(self: &Arc<Self>, origin: &Address, command: StreamCommand) -> Result<Option<Response>, CacheError> {
         let value = match command {
-            StreamCommand::Initial(c) => ResponseValue::Publisher(self.open_iteration(origin, c)?),
-            StreamCommand::Next { request_id, .. } => ResponseValue::Publisher(self.next_batch(origin, &request_id)?),
+            StreamCommand::Initial(c) => {
+                let batch = self.open_iteration(origin, c)?;
+                ResponseValue::Publisher(self.consumed(batch).await?)
+            }
+            StreamCommand::Next { request_id, .. } => {
+                let batch = self.next_batch(origin, &request_id)?;
+                ResponseValue::Publisher(self.consumed(batch).await?)
+            }
             StreamCommand::Reduction(c) => ResponseValue::Count(self.count_here(&c)?),
             StreamCommand::Cancel { request_id } => {
                 self.close_iteration(origin, &request_id);
@@ -405,6 +444,16 @@ impl CacheStream {
 
     fn reduction(&self, segments: IntSet, topology_id: i32) -> Reduction {
         Reduction { segments, excluded_keys: Vec::new(), flags: self.flags, guarantee: EXACTLY_ONCE, ops: self.ops.clone(), topology_id }
+    }
+
+    /// `forEach(BiConsumer<Cache, R>)`: runs `action`, a registered [`CacheConsumer`], on every result, each on the
+    /// member that holds it. A result whose segment moved before it was reported back is consumed again.
+    pub async fn for_each(&self, action: UserValue) -> Result<(), CacheError> {
+        let mut stream = self.clone();
+        stream.ops.push(StreamOp::ForEach(action));
+        let mut results = stream.iterator();
+        while results.next().await?.is_some() {}
+        Ok(())
     }
 
     /// `count()`.
@@ -536,7 +585,7 @@ impl StreamIterator {
                 return Ok(None);
             }
             if self.stream.local() {
-                self.read_local()?;
+                self.read_local().await?;
                 continue;
             }
             if self.open.is_some() {
@@ -564,14 +613,17 @@ impl StreamIterator {
     }
 
     /// Everything this node holds, for a `CACHE_MODE_LOCAL` stream.
-    fn read_local(&mut self) -> Result<(), CacheError> {
+    async fn read_local(&mut self) -> Result<(), CacheError> {
         let engine = &self.stream.engine;
         let pipeline = Pipeline::new(&engine.cfg.schema, &self.stream.ops)?;
+        let mut results = Vec::new();
         for entry in engine.container.entries() {
             if let Some(item) = pipeline.apply(&entry)? {
-                self.ready.push_back(item);
+                results.push(item);
             }
         }
+        let batch = (PublisherResponse { results, ..PublisherResponse::default() }, pipeline.consumer);
+        self.ready.extend(engine.consumed(batch).await?.results);
         self.remaining.clear();
         Ok(())
     }
@@ -604,8 +656,8 @@ impl StreamIterator {
         open.held = true;
         let response = if open.target == me {
             match command {
-                StreamCommand::Initial(c) => Some(engine.open_iteration(&me, c)?),
-                _ => Some(engine.next_batch(&me, &open.request_id)?),
+                StreamCommand::Initial(c) => Some(engine.consumed(engine.open_iteration(&me, c)?).await?),
+                _ => Some(engine.consumed(engine.next_batch(&me, &open.request_id)?).await?),
             }
         } else {
             match engine.ask(&open.target, command).await? {

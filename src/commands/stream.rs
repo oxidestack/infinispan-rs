@@ -4,7 +4,7 @@
 //! `PublisherResponse`, `KeyPublisherResponse` and `SegmentPublisherResult`. Every layout is checked against
 //! `tests/vectors/stream.hex`, taken off the wire of two Java nodes.
 //!
-//! The intermediate operations ported are `filter` and `map`.
+//! The intermediate operations ported are `filter`, `map` and the `peek` that `forEach` with a cache is.
 
 use crate::commands::object::{CacheObject, UserValue};
 use crate::marshall::error::{Error, Result};
@@ -38,6 +38,10 @@ const ARRAY_DEQUE: u8 = 8;
 // `IntermediateOperationExternalizer`
 const FILTER: u8 = 1;
 const MAP: u8 = 7;
+const PEEK: u8 = 11;
+// `CacheBiConsumers.Externalizer`, and its `ExternalizerId` of a consumer of objects
+const ID_CACHE_BI_CONSUMERS: u8 = 0x96;
+const OBJECT_CONSUMER: u8 = 0;
 // `PublisherReducersExternalizer.ExternalizerId`
 const SUM_REDUCER: u8 = 15;
 const SUM_FINALIZER: u8 = 16;
@@ -70,13 +74,15 @@ pub enum StreamOp {
     Filter(UserValue),
     /// `map(function)`.
     Map(UserValue),
+    /// `peek(CacheBiConsumers.objectConsumer(action))`, which is how `forEach(BiConsumer<Cache, R>)` runs `action`.
+    ForEach(UserValue),
 }
 
 impl StreamOp {
     /// The function the operation carries.
     pub fn function(&self) -> &UserValue {
         match self {
-            StreamOp::Filter(f) | StreamOp::Map(f) => f,
+            StreamOp::Filter(f) | StreamOp::Map(f) | StreamOp::ForEach(f) => f,
         }
     }
 }
@@ -333,7 +339,12 @@ fn write_ops(o: &mut ObjectOutput, ops: &[StreamOp]) {
         o.w.write_unsigned_byte(match op {
             StreamOp::Filter(_) => FILTER,
             StreamOp::Map(_) => MAP,
+            StreamOp::ForEach(_) => PEEK,
         });
+        if matches!(op, StreamOp::ForEach(_)) {
+            o.write_internal_header(ID_CACHE_BI_CONSUMERS);
+            o.w.write_unsigned_byte(OBJECT_CONSUMER);
+        }
         o.write_user_value(op.function());
     }
 }
@@ -352,6 +363,12 @@ fn read_ops(i: &mut ObjectInput) -> Result<Vec<StreamOp>> {
         }
         i.expect_internal(ID_INTERMEDIATE_OPERATIONS, "a stream's operation")?;
         let kind = i.r.read_unsigned_byte()?;
+        if kind == PEEK {
+            i.expect_internal(ID_CACHE_BI_CONSUMERS, "unsupported stream operation: peek")?;
+            if i.r.read_unsigned_byte()? != OBJECT_CONSUMER {
+                return Err(Error::Malformed("unsupported stream operation: a consumer of primitives".into()));
+            }
+        }
         let function = match i.read_cache_object()? {
             CacheObject::User(u) => u,
             other => return Err(Error::Malformed(format!("unsupported stream function {other:?}"))),
@@ -359,6 +376,7 @@ fn read_ops(i: &mut ObjectInput) -> Result<Vec<StreamOp>> {
         ops.push(match kind {
             FILTER => StreamOp::Filter(function),
             MAP => StreamOp::Map(function),
+            PEEK => StreamOp::ForEach(function),
             other => return Err(Error::UnknownTag { what: "unsupported intermediate operation of a stream", value: other as i64 }),
         });
     }

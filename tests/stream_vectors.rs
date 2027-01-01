@@ -33,7 +33,7 @@ fn every_recorded_frame_is_read_and_written_back() {
             assert_eq!(out.into_bytes(), bytes, "{label}");
         }
     }
-    assert_eq!(commands, 13);
+    assert_eq!(commands, 15);
 }
 
 #[test]
@@ -58,6 +58,11 @@ fn the_recorded_frames_say_what_java_was_asked() {
     assert!(matches!(batch.results[..], [StreamItem::Entry(_)]));
     assert_eq!(batch.segment_results.len(), 1);
     assert!(!batch.complete);
+    for label in ["foreach-lifespan/InitialPublisherCommand", "foreach-remove/InitialPublisherCommand"] {
+        let StreamCommand::Initial(c) = command(label) else { panic!() };
+        assert!(matches!(c.ops.last(), Some(StreamOp::ForEach(_))), "{label}");
+        assert_eq!(c.track_keys, label.starts_with("foreach-remove"), "{label}");
+    }
     let ResponseValue::Count(count) = answer("count/SegmentPublisherResult") else { panic!() };
     assert_eq!(count.count, 2);
 }

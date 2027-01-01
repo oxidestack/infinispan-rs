@@ -4,9 +4,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use infinispan::cache::encoder_cache::Cache;
 use infinispan::cache::stream::{CacheStream, StreamIterator};
+use infinispan::cache::time_service::ControlledTimeService;
+use infinispan::commands::metadata::{Expiry, Metadata};
 use infinispan::cache::testing::{Intercepted, ReplCluster, RpcInterceptor};
 use infinispan::ch::address::Address;
 use infinispan::commands::rpc::{CacheRpcCommand, CacheRpcPayload};
@@ -16,7 +20,7 @@ use infinispan::commands::object::{CacheObject, UserValue};
 use infinispan::commands::stream::{StreamCommand, StreamItem};
 use infinispan::commands::write::flags;
 use infinispan::marshall::Result;
-use infinispan::marshall::schema::{EntryFunction, EntryPredicate, Predicate, Schema};
+use infinispan::marshall::schema::{BiFunction, CacheConsumer, EntryFunction, EntryPredicate, Predicate, Schema};
 use infinispan::protostream::{self, Message, TagReader, TagWriter, TypeRef};
 
 mod common_dist_cache;
@@ -71,12 +75,76 @@ impl Predicate for EndsWith {
     }
 }
 
+// `RemoveKeyConsumer`: removes the key it is given. The text names the test that counts its runs.
+one_string_message!(RemoveKey, 100103);
+
+/// How often the [`RemoveKey`] of the test that counts them ran, over every member of the cluster.
+static REMOVED: AtomicUsize = AtomicUsize::new(0);
+
+impl CacheConsumer for RemoveKey {
+    fn accept<'a>(&'a self, cache: &'a Cache, item: &'a StreamItem) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if self.0 == "counted" {
+                REMOVED.fetch_add(1, Ordering::SeqCst);
+            }
+            let StreamItem::Object(key) = item else { panic!("a key") };
+            let silently = flags::ZERO_LOCK_ACQUISITION_TIMEOUT | flags::FAIL_SILENTLY | flags::IGNORE_RETURN_VALUES;
+            cache.with_flags(silently).remove(key).await.expect("removed");
+            Ok(())
+        })
+    }
+}
+
+/// `ValueIdentityBiFunction`.
+struct Keep;
+
+one_string_message!(Relifespan, 100105);
+
+impl Message for Keep {
+    const TYPE: TypeRef<'static> = TypeRef::Id(100104);
+
+    fn encode(&self, _w: &mut TagWriter) -> protostream::Result<()> {
+        Ok(())
+    }
+
+    fn decode(r: &mut TagReader<'_>) -> protostream::Result<Self> {
+        loop {
+            match r.read_tag()? {
+                0 => return Ok(Keep),
+                tag => _ = r.skip_field(tag)?,
+            }
+        }
+    }
+}
+
+impl BiFunction for Keep {
+    fn apply(&self, _key: &CacheObject, value: Option<&CacheObject>) -> Result<Option<CacheObject>> {
+        Ok(value.cloned())
+    }
+}
+
+/// `LoginFailuresLifespanUpdate`: gives the entry it is given the lifespan it names, in milliseconds.
+impl CacheConsumer for Relifespan {
+    fn accept<'a>(&'a self, cache: &'a Cache, item: &'a StreamItem) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let StreamItem::Entry(e) = item else { panic!("an entry") };
+            let lifespan = self.0.parse().unwrap();
+            let metadata = Metadata { expiry: Expiry::Expirable { lifespan, max_idle: -1 }, version: None };
+            cache.compute_if_present_with_metadata(&e.key, of(Keep), metadata).await.expect("written");
+            Ok(())
+        })
+    }
+}
+
 fn configure(owners: i32) -> impl Fn(CacheConfig) -> CacheConfig {
     move |c| {
         let mut schema = Schema::default();
         schema.entry_predicate::<ValuePrefix>().unwrap();
         schema.entry_function::<KeyOf>().unwrap();
         schema.predicate::<EndsWith>().unwrap();
+        schema.cache_consumer::<RemoveKey>().unwrap();
+        schema.cache_consumer::<Relifespan>().unwrap();
+        schema.bi_function::<Keep>().unwrap();
         c.distributed(owners).with_schema(Arc::new(schema))
     }
 }
@@ -260,4 +328,61 @@ async fn a_next_dropped_while_it_waits_closes_the_iteration_it_asked() {
     assert_eq!(c.cache(1, CACHE).engine().open_publishers(), 1);
     assert!(tokio::time::timeout(Duration::from_millis(100), i.next()).await.is_err(), "the next batch is held");
     eventually("the iteration is closed", || c.cache(1, CACHE).engine().open_publishers() == 0).await;
+}
+
+/// `forEach` with a cache: the consumer runs once for each result, on the member that holds it, and writes from there.
+#[tokio::test(flavor = "multi_thread")]
+async fn for_each_writes_to_the_cache_from_the_member_that_holds_the_result() {
+    for owners in [1, 2] {
+        let c = ReplCluster::start_with(3, &[CACHE], configure(owners)).await;
+        let time = Arc::new(ControlledTimeService::new());
+        for node in 0..3 {
+            c.set_time_service(node, time.clone());
+        }
+        for origin in 0..3 {
+            fill(&c, 100).await;
+            let cache = c.cache(origin, CACHE);
+            // `k1`, `k10`..`k19`
+            let ones = cache.entry_stream().filter(of(ValuePrefix("v1".into())));
+            REMOVED.store(0, Ordering::SeqCst);
+            ones.clone().map(of(KeyOf("key".into()))).distributed_batch_size(3).for_each(of(RemoveKey("counted".into()))).await.unwrap();
+            assert_eq!(REMOVED.load(Ordering::SeqCst), 11, "owners {owners}, origin {origin}");
+            assert_eq!(cache.entry_stream().count().await.unwrap(), 89);
+            assert_eq!(ones.count().await.unwrap(), 0);
+
+            cache.entry_stream().filter(of(ValuePrefix("v2".into()))).for_each(of(Relifespan("60000".into()))).await.unwrap();
+            assert_eq!(cache.entry_stream().count().await.unwrap(), 89);
+            time.advance(60_001);
+            assert_eq!(cache.entry_stream().filter(of(ValuePrefix("v2".into()))).count().await.unwrap(), 0, "`k2`, `k20`..`k29` expired");
+            assert_eq!(cache.entry_stream().count().await.unwrap(), 78);
+        }
+    }
+}
+
+/// A `CACHE_MODE_LOCAL` `forEach` runs on what this member holds, and here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_for_each_consumes_what_the_member_holds() {
+    let c = ReplCluster::start_with(2, &[CACHE], configure(1)).await;
+    fill(&c, 100).await;
+    let cache = c.cache(0, CACHE);
+    let held = cache.size();
+    let local = cache.with_flags(flags::CACHE_MODE_LOCAL);
+    local.entry_stream().map(of(KeyOf("key".into()))).for_each(of(RemoveKey("uncounted".into()))).await.unwrap();
+    assert_eq!(cache.size(), 0);
+    assert_eq!(cache.entry_stream().count().await.unwrap() as usize, 100 - held);
+}
+
+/// `DistributedStreamRehashTest`'s shape for `forEach`: nothing is left over when members join and leave under it.
+#[tokio::test(flavor = "multi_thread")]
+async fn for_each_reaches_every_entry_through_a_join_and_a_leave() {
+    let c = Arc::new(ReplCluster::start_with(3, &[CACHE], configure(2)).await);
+    fill(&c, 300).await;
+    let removing = {
+        let cache = c.cache(0, CACHE);
+        tokio::spawn(async move { cache.entry_stream().map(of(KeyOf("key".into()))).distributed_batch_size(1).for_each(of(RemoveKey("uncounted".into()))).await })
+    };
+    c.add_node_and_join(&[CACHE], configure(2)).await;
+    c.kill_node(2);
+    removing.await.unwrap().unwrap();
+    assert_eq!(c.cache(0, CACHE).entry_stream().count().await.unwrap(), 0);
 }

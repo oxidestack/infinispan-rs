@@ -2,10 +2,14 @@ package gen;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
+import org.infinispan.Cache;
+import org.infinispan.context.Flag;
 import org.infinispan.manager.EmbeddedCacheManager;
 import org.infinispan.protostream.GeneratedSchema;
 import org.infinispan.protostream.annotations.ProtoFactory;
@@ -214,8 +218,56 @@ public final class AppTypes {
       }
    }
 
+   /** Keeps the value: the function of {@link Relifespan}'s {@code computeIfPresent}. */
+   @ProtoTypeId(100020)
+   public static final class Keep implements BiFunction<Object, Item, Item> {
+      @ProtoFactory
+      Keep() {
+      }
+
+      @Override
+      public Item apply(Object key, Item existing) {
+         return existing;
+      }
+   }
+
+   /** Removes the key a stream gives it, as an application's {@code forEach} does. */
+   @ProtoTypeId(100021)
+   public static final class RemoveKey implements BiConsumer<Cache<Object, Item>, Object> {
+      @ProtoFactory
+      RemoveKey() {
+      }
+
+      @Override
+      public void accept(Cache<Object, Item> cache, Object key) {
+         cache.getAdvancedCache()
+               .withFlags(Flag.ZERO_LOCK_ACQUISITION_TIMEOUT, Flag.FAIL_SILENTLY, Flag.IGNORE_RETURN_VALUES)
+               .remove(key);
+      }
+   }
+
+   /** Gives each entry a stream gives it a lifespan, by a {@code computeIfPresent} that keeps the value. */
+   @ProtoTypeId(100022)
+   public static final class Relifespan implements BiConsumer<Cache<Object, Item>, Map.Entry<Object, Item>> {
+      @ProtoField(number = 1, defaultValue = "0")
+      final long millis;
+
+      @ProtoFactory
+      Relifespan(long millis) {
+         this.millis = millis;
+      }
+
+      @Override
+      public void accept(Cache<Object, Item> cache, Map.Entry<Object, Item> entry) {
+         cache.getAdvancedCache()
+               .withFlags(Flag.ZERO_LOCK_ACQUISITION_TIMEOUT, Flag.FAIL_SILENTLY, Flag.IGNORE_RETURN_VALUES)
+               .computeIfPresent(entry.getKey(), new Keep(), millis, TimeUnit.MILLISECONDS);
+      }
+   }
+
    @ProtoSchema(includeClasses = {Item.class, Key.class, Append.class, HasPrefix.class, ReloadCertificate.class,
-         Record.class, Seen.class, Fail.class, Alien.class, EntryNamed.class, EntryPart.class},
+         Record.class, Seen.class, Fail.class, Alien.class, EntryNamed.class, EntryPart.class, Keep.class,
+         RemoveKey.class, Relifespan.class},
          schemaFileName = "app.proto", schemaFilePath = "proto", schemaPackageName = "app", service = false)
    public interface AppSchema extends GeneratedSchema {
    }

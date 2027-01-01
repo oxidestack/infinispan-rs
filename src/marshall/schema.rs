@@ -45,6 +45,9 @@
 //! assert_eq!(function.apply(&CacheObject::Null, None).unwrap(), Some(CacheObject::string("v")));
 //! ```
 
+use crate::cache::encoder_cache::Cache;
+use crate::commands::stream::StreamItem;
+use crate::topology::support::BoxFuture;
 use crate::ch::java_util::uuid_hash_code;
 use crate::protostream::types::Uuid;
 use std::any::TypeId;
@@ -107,6 +110,13 @@ pub trait Runnable: Send + Sync {
     fn run(&self, manager: &CacheManager) -> std::result::Result<(), Throwable>;
 }
 
+/// `java.util.function.BiConsumer<Cache, R>` of an application: what a stream's `forEach` runs, with the cache, on the
+/// member that holds the result.
+pub trait CacheConsumer: Send + Sync {
+    /// `accept(cache, result)`.
+    fn accept<'a>(&'a self, cache: &'a Cache, item: &'a StreamItem) -> BoxFuture<'a, Result<()>>;
+}
+
 type Read<T> = fn(&[u8]) -> Result<Box<T>>;
 type Equals = fn(&[u8], &[u8]) -> bool;
 type HashCode = fn(&[u8]) -> Result<i32>;
@@ -121,6 +131,7 @@ struct Registration {
     consumer: Option<Read<dyn Consumer>>,
     manager_function: Option<Read<dyn ManagerFunction>>,
     runnable: Option<Read<dyn Runnable>>,
+    cache_consumer: Option<Read<dyn CacheConsumer>>,
     entry_predicate: Option<Read<dyn EntryPredicate>>,
     entry_function: Option<Read<dyn EntryFunction>>,
     equals: Option<Equals>,
@@ -204,6 +215,7 @@ impl Schema {
             registration.consumer = registration.consumer.or(old.consumer);
             registration.manager_function = registration.manager_function.or(old.manager_function);
             registration.runnable = registration.runnable.or(old.runnable);
+            registration.cache_consumer = registration.cache_consumer.or(old.cache_consumer);
             registration.entry_predicate = registration.entry_predicate.or(old.entry_predicate);
             registration.entry_function = registration.entry_function.or(old.entry_function);
             registration.equals = registration.equals.or(old.equals);
@@ -262,6 +274,11 @@ impl Schema {
         self.add::<R>(Registration { runnable: Some(|body| Ok(Box::new(body_of::<R>(body)?))), ..Registration::default() })
     }
 
+    /// A shipped [`CacheConsumer`].
+    pub fn cache_consumer<C: Message + CacheConsumer + 'static>(&mut self) -> Result<()> {
+        self.add::<C>(Registration { cache_consumer: Some(|body| Ok(Box::new(body_of::<C>(body)?))), ..Registration::default() })
+    }
+
     /// A shipped [`EntryPredicate`].
     pub fn entry_predicate<P: Message + EntryPredicate + 'static>(&mut self) -> Result<()> {
         self.add::<P>(Registration { entry_predicate: Some(|body| Ok(Box::new(body_of::<P>(body)?))), ..Registration::default() })
@@ -313,6 +330,11 @@ impl Schema {
     /// The bi-function `value` is.
     pub fn read_bi_function(&self, value: &UserValue) -> Result<Box<dyn BiFunction>> {
         self.read(value, |r| r.bi_function, "BiFunction")
+    }
+
+    /// The consumer with a cache `value` is.
+    pub fn read_cache_consumer(&self, value: &UserValue) -> Result<Box<dyn CacheConsumer>> {
+        self.read(value, |r| r.cache_consumer, "BiConsumer")
     }
 
     /// The predicate `value` is.
