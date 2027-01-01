@@ -12,6 +12,12 @@ required, Features, Bug fixes, Performance and Other changes. The versions follo
 The changes since the last release are the release notes of the commits after its tag; a release gathers them into
 its section below.
 
+### Bug fixes
+
+- A removed entry came back on a member that was receiving state when it was removed (a remove, a conditional remove
+  or an expiration), and a `compute` there counted the version from nothing instead of from the value the others hold.
+  A removal retried after a topology change now reaches every owner, [unlike in Java](docs/divergences.md).
+
 ## [0.1.0] - 2026-11-19
 
 The first release, published to crates.io from the commit tagged `v0.1.0`. It has no earlier version to upgrade from.
