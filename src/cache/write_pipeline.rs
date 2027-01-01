@@ -27,7 +27,7 @@ use super::triangle::{AckCollector, OutdatedTopology, TriangleOrderManager};
 use crate::ch::key_partitioner::Grouper;
 use super::data_container::{DataContainerFactory, MemoryConfig};
 use super::equality::java_equals;
-use super::locking::{DEFAULT_LOCK_ACQUISITION_TIMEOUT, KeyLocks};
+use super::locking::{DEFAULT_LOCK_ACQUISITION_TIMEOUT, KeyLockGuard, KeyLocks};
 use crate::ch::address::Address;
 use crate::ch::hash_function_partitioner::HashFunctionPartitioner;
 use crate::ch::java_util::{boolean_hash_code, long_hash_code};

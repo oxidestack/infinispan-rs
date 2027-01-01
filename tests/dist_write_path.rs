@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use infinispan::cache::time_service::ControlledTimeService;
 use infinispan::cache::write_pipeline::CacheEngine;
 use infinispan::cache::testing::{Intercepted, ReplCluster, RpcInterceptor};
 use infinispan::ch::address::Address;
@@ -405,6 +406,184 @@ async fn a_put_all_waits_for_the_ack_of_every_segment() {
         write.await.unwrap().unwrap();
         c.set_interceptor(None);
     }
+}
+
+/// Holds the first command `matches` picks until released, then does `then` with it.
+struct Hold {
+    matches: Box<dyn Fn(&Address, &CacheRpcCommand) -> bool + Send + Sync>,
+    then: Mutex<Option<Intercepted>>,
+    taken: AtomicBool,
+    held: Semaphore,
+    release: Arc<Semaphore>,
+}
+
+impl Hold {
+    fn install(c: &ReplCluster, then: Intercepted, matches: impl Fn(&Address, &CacheRpcCommand) -> bool + Send + Sync + 'static) -> Arc<Self> {
+        let h = Arc::new(Self { matches: Box::new(matches), then: Mutex::new(Some(then)), taken: AtomicBool::new(false), held: Semaphore::new(0), release: Arc::new(Semaphore::new(0)) });
+        c.set_interceptor(Some(h.clone()));
+        h
+    }
+
+    async fn holding(&self) {
+        self.held.acquire().await.unwrap().forget();
+    }
+
+    fn release(&self) {
+        self.release.add_permits(1);
+    }
+}
+
+impl RpcInterceptor for Hold {
+    fn intercept(&self, _from: &Address, to: &Address, command: &CacheRpcCommand) -> BoxFuture<'static, Intercepted> {
+        if !(self.matches)(to, command) || self.taken.swap(true, Ordering::SeqCst) {
+            return Box::pin(async { Intercepted::Deliver });
+        }
+        self.held.add_permits(1);
+        let (release, then) = (self.release.clone(), self.then.lock().unwrap().take().expect("held once"));
+        Box::pin(async move {
+            release.acquire().await.unwrap().forget();
+            then
+        })
+    }
+}
+
+/// One key of each primary owner, node by node, the backup of each the next node.
+fn a_key_of_each_primary(c: &ReplCluster) -> Vec<String> {
+    (0..3).map(|n| key_owned_by(c, n, (n + 1) % 3, 0)).collect()
+}
+
+fn entries(keys: &[String], value: &str) -> Vec<(CacheObject, CacheObject)> {
+    keys.iter().map(|k| (s(k), s(value))).collect()
+}
+
+fn previous_of(previous: &[(CacheObject, CacheObject)], key: &str) -> Option<CacheObject> {
+    previous.iter().find(|(k, _)| k.as_str() == Some(key)).map(|(_, v)| v.clone())
+}
+
+/// A `getAndPutAll` that meets a new topology runs again whole. As measured on three 15.0.19 members: the originator's
+/// own share was not committed and one primary refused its share, so their keys report the old value; the keys of the
+/// primary that had already answered report the new one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_put_all_retried_in_a_new_topology_reports_what_java_reports() {
+    let c = Arc::new(cluster_with_timeout(Duration::from_secs(15)).await);
+    let keys = a_key_of_each_primary(&c);
+    c.cache(0, CACHE).put_all(&entries(&keys, "old")).await.unwrap();
+    let refused = c.address(2);
+    let hold = Hold::install(&c, Intercepted::Deliver, move |to, command| *to == refused && matches!(command.payload, CacheRpcPayload::Single(_)));
+    let (cache, new) = (c.cache(0, CACHE), entries(&keys, "new"));
+    let write = tokio::spawn(async move { cache.get_and_put_all(&new).await });
+    hold.holding().await;
+    let second = c.clone();
+    eventually("the other primary's share is committed", || second.cache(1, CACHE).engine().local_get(&s(&keys[1])) == Some(s("new"))).await;
+    assert_eq!(c.cache(0, CACHE).engine().local_get(&s(&keys[0])), Some(s("old")), "committed before every share answered");
+    // a member with no capacity: a new topology, the same owners
+    c.add_node_and_join(&[CACHE], |mut cfg| {
+        cfg.capacity_factor = 0.0;
+        cfg.distributed(2)
+    })
+    .await;
+    c.nodes.wait_for_no_rebalance(&[0, 1, 2, 3], CACHE, Duration::from_secs(20)).await.unwrap();
+    c.wait_for_engines(Duration::from_secs(20)).await;
+    hold.release();
+    let previous = write.await.unwrap().unwrap();
+    assert_eq!(previous_of(&previous, &keys[0]), Some(s("old")));
+    assert_eq!(previous_of(&previous, &keys[1]), Some(s("new")));
+    assert_eq!(previous_of(&previous, &keys[2]), Some(s("old")));
+    for key in &keys {
+        for node in 0..3 {
+            let held = c.cache(node, CACHE).engine().local_get(&s(key));
+            assert_eq!(held, owners(&c, 0, &s(key)).contains(&node).then(|| s("new")), "node {node} {key}");
+        }
+    }
+}
+
+/// A backup that never acks fails the `putAll`. Java commits the originator's own keys only when the whole command
+/// succeeded, so they keep their values; the other primaries' keys are written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_put_all_that_fails_leaves_the_originators_own_keys_unwritten() {
+    let c = cluster_with_timeout(Duration::from_secs(1)).await;
+    let keys = a_key_of_each_primary(&c);
+    c.cache(0, CACHE).put_all(&entries(&keys, "old")).await.unwrap();
+    // node 1's backup write of its own key, to node 2, is lost
+    let (backup, lost) = (c.address(2), keys[1].clone());
+    let hold = Hold::install(&c, Intercepted::Answer(None), move |to, command| {
+        let CacheRpcPayload::BackupWrite(b) = &command.payload else { return false };
+        *to == backup && matches!(&b.operation, BackupOperation::PutMap { entries, .. } if entries.iter().any(|(k, _)| k.as_str() == Some(&lost)))
+    });
+    hold.release();
+    let error = c.cache(0, CACHE).put_all(&entries(&keys, "new")).await.expect_err("an ack is missing");
+    assert!(error.to_string().contains("ISPN000427"), "{error}");
+    let held = |node: usize, key: &str| c.cache(node, CACHE).engine().local_get(&s(key));
+    assert_eq!(held(0, &keys[0]), Some(s("old")));
+    assert_eq!(held(1, &keys[1]), Some(s("new")));
+    assert_eq!(held(2, &keys[2]), Some(s("new")));
+    // its keys are unlocked
+    c.set_interceptor(None);
+    c.cache(0, CACHE).put(&s(&keys[0]), &s("after")).await.unwrap();
+    assert_eq!(held(0, &keys[0]), Some(s("after")));
+}
+
+/// A member that leaves in the middle of a `putAll`: a backup is not waited for, and the share of a primary is written
+/// again on the next one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_put_all_survives_a_member_that_leaves_in_the_middle() {
+    for (leaver, primary_share) in [(2, false), (2, true), (1, true)] {
+        let c = cluster_with_timeout(Duration::from_secs(15)).await;
+        let keys = a_key_of_each_primary(&c);
+        let gone = c.address(leaver);
+        let hold = Hold::install(&c, Intercepted::Deliver, move |to, command| {
+            *to == gone
+                && match command.payload {
+                    CacheRpcPayload::Single(_) => primary_share,
+                    CacheRpcPayload::BackupWrite(_) => !primary_share,
+                    _ => false,
+                }
+        });
+        let (cache, new) = (c.cache(0, CACHE), entries(&keys, "v"));
+        let write = tokio::spawn(async move { cache.put_all(&new).await });
+        hold.holding().await;
+        c.kill_node(leaver);
+        hold.release();
+        write.await.unwrap().unwrap();
+        let survivors: Vec<usize> = (0..3).filter(|n| *n != leaver).collect();
+        c.nodes.wait_for_no_rebalance(&survivors, CACHE, Duration::from_secs(20)).await.unwrap();
+        c.wait_for_engines(Duration::from_secs(20)).await;
+        for &node in &survivors {
+            for key in &keys {
+                eventually("both survivors own every key", || c.cache(node, CACHE).engine().local_get(&s(key)) == Some(s("v"))).await;
+            }
+        }
+    }
+}
+
+/// `putAll(map, lifespan, unit)`: every owner holds each entry for that long and no longer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_put_all_with_a_lifespan_expires_on_every_owner() {
+    let c = ReplCluster::start_with(3, &[CACHE], |c| c.distributed(2)).await;
+    let time = Arc::new(ControlledTimeService::new());
+    for node in 0..3 {
+        c.set_time_service(node, time.clone());
+    }
+    let keys = a_key_of_each_primary(&c);
+    c.cache(0, CACHE).put_all_with_lifespan(&entries(&keys, "v"), Duration::from_secs(60)).await.unwrap();
+    time.advance(59_000);
+    for key in &keys {
+        assert_eq!(c.cache(0, CACHE).get(&s(key)).await.unwrap(), Some(s("v")));
+    }
+    time.advance(2_000);
+    for key in &keys {
+        for node in 0..3 {
+            assert_eq!(c.cache(node, CACHE).engine().local_get(&s(key)), None, "node {node} {key}");
+        }
+    }
+}
+
+async fn cluster_with_timeout(remote: Duration) -> ReplCluster {
+    ReplCluster::start_with(3, &[CACHE], move |mut c| {
+        c.remote_timeout = remote;
+        c.distributed(2)
+    })
+    .await
 }
 
 /// `GroupingPartitioner`: with groups enabled, a key is where its group is.

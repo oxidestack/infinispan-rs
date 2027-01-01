@@ -558,6 +558,10 @@ dist_write_path::a_grouped_key_is_on_its_groups_owners	own	-	-
 dist_write_path::put_all_writes_every_entry_on_its_owners	own	-	-
 dist_write_path::put_all_writes_every_entry_of_a_replicated_cache_on_every_node	own	-	-
 dist_write_path::a_put_all_waits_for_the_ack_of_every_segment	own	-	-
+dist_write_path::a_put_all_retried_in_a_new_topology_reports_what_java_reports	own	-	-
+dist_write_path::a_put_all_that_fails_leaves_the_originators_own_keys_unwritten	own	-	-
+dist_write_path::a_put_all_survives_a_member_that_leaves_in_the_middle	own	-	-
+dist_write_path::a_put_all_with_a_lifespan_expires_on_every_owner	own	-	-
 put_map_test::test_get_and_put_all	adapted	PutMapReturnValueTest#testGetAndPutAll	reads each key where upstream calls getAll; DIST_SYNC with two owners and REPL_SYNC
 put_map_test::test_put_on_non_owner	adapted	PutMapCommandTest#testPutOnNonOwner	non-transactional, no cache store
 put_map_test::test_put_map_command	adapted	PutMapCommandTest#testPutMapCommand	non-transactional, no cache store

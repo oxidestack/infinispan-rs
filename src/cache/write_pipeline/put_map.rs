@@ -29,6 +29,15 @@ fn subset(map: &PutMap, entries: Entries, forwarded: bool) -> PutMap {
     PutMap { entries, metadata: map.metadata, forwarded, flags: map.flags, invocation_id: map.invocation_id.clone(), topology_id: map.topology_id, internal_metadata }
 }
 
+/// A primary owner's share, applied and passed on but not committed: its keys stay locked until it is.
+struct Staged {
+    previous: Entries,
+    mutations: Vec<Mutation>,
+    /// The write owners of each segment written, as they were when the share was applied.
+    owners: Vec<(i32, Vec<Address>)>,
+    _locks: Vec<KeyLockGuard>,
+}
+
 /// What the entries of one primary owner are, each with its segment.
 struct Share {
     primary: Address,
@@ -106,16 +115,23 @@ impl CacheEngine {
             let request = CacheRpcCommand::single(&self.cfg.name, WriteCommand::PutMap(subset(map, entries, false))).to_bytes();
             remote.spawn(self.transport.invoke(&share.primary, request, self.cfg.remote_timeout));
         }
-        let mut previous = match local {
-            Some(share) => self.apply_map_on_primary(map, share.entries, true, topology).await?,
-            None => Vec::new(),
+        // Java commits the originator's own share, and keeps its keys locked, until every other share and every
+        // backup answered: a command that fails or is retried has not written them, so the retry reports their old
+        // values. The other primaries commit as they answer.
+        let mut staged = match local {
+            Some(share) => Some(self.stage_map_on_primary(map, share.entries, true, topology).await?),
+            None => None,
         };
+        let mut previous = staged.as_mut().map(|s| std::mem::take(&mut s.previous)).unwrap_or_default();
         while let Some(answer) = remote.join_next().await {
             let answer = answer.map_err(|e| Attempt::Fail(CacheError::Remote(e.to_string())))?;
             previous.extend(self.map_answer(answer)?);
         }
         if let Some(wait) = wait {
             self.await_acks(wait).await?;
+        }
+        if let Some(staged) = staged {
+            self.commit_map(map, staged, true).await?;
         }
         Ok(previous)
     }
@@ -135,14 +151,14 @@ impl CacheEngine {
         }
     }
 
-    /// The primary owner's part: lock the keys, apply them, pass them on to the backups and commit.
-    async fn apply_map_on_primary(
+    /// The primary owner's part up to the commit: lock the keys, apply them and pass them on to the backups.
+    async fn stage_map_on_primary(
         self: &Arc<Self>,
         map: &PutMap,
-        entries: Vec<(i32, CacheObject, CacheObject)>,
+        mut entries: Vec<(i32, CacheObject, CacheObject)>,
         origin_local: bool,
         topology: &CacheTopology,
-    ) -> Result<Entries, Attempt> {
+    ) -> Result<Staged, Attempt> {
         self.check_topology_at_start(map.flags, map.topology_id, topology.topology_id)?;
         let mut guards = Vec::new();
         if map.flags & flags::SKIP_LOCKING == 0 {
@@ -156,7 +172,9 @@ impl CacheEngine {
                 guards.push(self.locks.lock(bytes, &display_key(key), &requestor, timeout).await.map_err(|e| Attempt::Fail(CacheError::Timeout(e.message)))?);
             }
         }
-        let mut staged = Vec::with_capacity(entries.len());
+        // by segment, once: each backup write takes its segment's run
+        entries.sort_by_key(|(segment, _, _)| *segment);
+        let mut mutations = Vec::with_capacity(entries.len());
         let mut previous = Vec::new();
         for (segment, key, value) in &entries {
             let command = entry_command(map, key.clone(), value.clone(), *segment);
@@ -164,49 +182,51 @@ impl CacheEngine {
             if map.flags & flags::IGNORE_RETURN_VALUES == 0 {
                 previous.push((key.clone(), p.value));
             }
-            staged.push(p.mutation);
+            mutations.extend(p.mutation);
         }
-        let mut segments: Vec<i32> = entries.iter().map(|(s, _, _)| *s).collect();
-        segments.sort_unstable();
-        segments.dedup();
-        let mut owners = Vec::with_capacity(segments.len());
-        for &segment in &segments {
-            owners.push(self.distribution(topology, segment).map_err(Attempt::Fail)?.write_owners);
+        let mut owners = Vec::new();
+        for run in entries.chunk_by(|a, b| a.0 == b.0) {
+            let segment = run[0].0;
+            let write_owners = self.distribution(topology, segment).map_err(Attempt::Fail)?.write_owners;
+            if self.is_distributed() {
+                self.send_map_to_backups(map, run, &write_owners)?;
+            }
+            owners.push((segment, write_owners));
         }
-        if self.is_distributed() {
-            self.send_map_to_backups(map, &entries, &segments, &owners)?;
-        } else if !map.forwarded && owners.iter().any(|o| o.len() > 1) {
+        if !self.is_distributed() && !map.forwarded && owners.iter().any(|(_, o)| o.len() > 1) {
             let all = entries.iter().map(|(_, k, v)| (k.clone(), v.clone())).collect();
             let mut copy = subset(map, all, true);
             copy.flags |= flags::IGNORE_RETURN_VALUES | flags::BACKUP_WRITE;
             self.invoke_backups(WriteCommand::PutMap(copy)).await?;
         }
-        self.run_map_hook(map, origin_local).await;
-        for (&segment, start) in segments.iter().zip(&owners) {
-            if self.gained_owner(map.topology_id, segment, start) {
-                return Err(Attempt::Retry);
-            }
-        }
-        for mutation in staged {
-            self.commit(mutation, origin_local);
-        }
-        Ok(previous)
+        Ok(Staged { previous, mutations, owners, _locks: guards })
     }
 
-    /// `sendToBackups` for many keys: the entries of each segment, numbered in its order.
-    fn send_map_to_backups(&self, map: &PutMap, entries: &[(i32, CacheObject, CacheObject)], segments: &[i32], owners: &[Vec<Address>]) -> Result<(), Attempt> {
+    /// Commits a staged share, unless one of its segments gained an owner meanwhile, and unlocks its keys.
+    async fn commit_map(&self, map: &PutMap, staged: Staged, origin_local: bool) -> Result<(), Attempt> {
+        self.run_map_hook(map, origin_local).await;
+        if staged.owners.iter().any(|(segment, start)| self.gained_owner(map.topology_id, *segment, start)) {
+            return Err(Attempt::Retry);
+        }
+        for mutation in staged.mutations {
+            self.commit(Some(mutation), origin_local);
+        }
+        Ok(())
+    }
+
+    /// `sendToBackups` for many keys: the entries of one segment, numbered in its order.
+    fn send_map_to_backups(&self, map: &PutMap, run: &[(i32, CacheObject, CacheObject)], owners: &[Address]) -> Result<(), Attempt> {
+        if owners.len() < 2 {
+            return Ok(());
+        }
+        let segment = run[0].0;
+        let sequence = self.order.next(segment as usize, map.topology_id).map_err(|OutdatedTopology| Attempt::Retry)?;
+        let share = run.iter().map(|(_, k, v)| (k.clone(), v.clone())).collect();
+        let backup = BackupWrite::from_put_map(map, segment, sequence, share);
+        let request = CacheRpcCommand { cache_name: self.cfg.name.clone(), payload: CacheRpcPayload::BackupWrite(backup) }.to_bytes();
         let me = self.address();
-        for (&segment, owners) in segments.iter().zip(owners) {
-            if owners.len() < 2 {
-                continue;
-            }
-            let sequence = self.order.next(segment as usize, map.topology_id).map_err(|OutdatedTopology| Attempt::Retry)?;
-            let share = entries.iter().filter(|(s, _, _)| *s == segment).map(|(_, k, v)| (k.clone(), v.clone())).collect();
-            let backup = BackupWrite::from_put_map(map, segment, sequence, share);
-            let request = CacheRpcCommand { cache_name: self.cfg.name.clone(), payload: CacheRpcPayload::BackupWrite(backup) }.to_bytes();
-            for target in owners.iter().filter(|o| **o != me) {
-                self.transport.send(target, request.clone());
-            }
+        for target in owners.iter().filter(|o| **o != me) {
+            self.transport.send(target, request.clone());
         }
         Ok(())
     }
@@ -244,7 +264,13 @@ impl CacheEngine {
                 Ok(()) => self.apply_backup_entries(map, entries, topology).await.map(|()| Vec::new()),
             }
         } else if mine {
-            self.apply_map_on_primary(map, entries, false, topology).await
+            match self.stage_map_on_primary(map, entries, false, topology).await {
+                Ok(mut staged) => {
+                    let previous = std::mem::take(&mut staged.previous);
+                    self.commit_map(map, staged, false).await.map(|()| previous)
+                }
+                Err(e) => Err(e),
+            }
         } else {
             Err(Attempt::Retry)
         };
