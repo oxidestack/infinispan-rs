@@ -78,7 +78,7 @@ struct ViewListener {
 impl jgroups::protocols::gms::MembershipListener for ViewListener {
     fn view_accepted<'a>(&'a self, view: &'a jgroups::wire::view::View, subgroups: Option<&'a [jgroups::wire::view::View]>) -> jgroups::stack::BoxFuture<'a, ()> {
         Box::pin(async move {
-            self.transport.apply_view(&self.node, view, subgroups.is_some(), false);
+            self.transport.apply_view(&self.node, view, subgroups.is_some());
         })
     }
 }
@@ -202,7 +202,7 @@ impl JGroupsTopologyTransport {
             let node = node.clone();
             tokio::spawn(async move {
                 if let Some(v) = this.inner.view().await {
-                    this.apply_view(&node, &v, false, true);
+                    this.apply_view(&node, &v, false);
                 }
             })
         };
@@ -233,25 +233,21 @@ impl JGroupsTopologyTransport {
         })
     }
 
-    /// Install `v` as the current view and tell the node. `first` is the reconciliation of the view
-    /// the transport joined with, which only counts when it differs from what [`TopologyNode::start`]
-    /// already handled.
-    fn apply_view(&self, node: &Arc<TopologyNode>, v: &jgroups::wire::view::View, merge: bool, first: bool) {
+    /// Install `v` as the current view and tell the node, unless it is not newer than the installed one
+    /// (`JGroupsTransport.receiveClusterView` rejects an outdated view). The reconciliation of the view the
+    /// transport joined with therefore does nothing when [`TopologyNode::start`] already handled it.
+    fn apply_view(&self, node: &Arc<TopologyNode>, v: &jgroups::wire::view::View, merge: bool) {
         let id = v.view_id.id as i32;
-        let members: Vec<Address> = v.members.iter().cloned().map(Address::JGroups).collect();
-        let changed = {
+        {
             let mut cur = self.view.lock().unwrap();
-            if !first && cur.0 == id && cur.1 == members {
+            if cur.0 >= id {
+                log::debug!("Ignoring outdated view {id}, the current view is {}", cur.0);
                 return;
             }
-            let changed = cur.0 != id || cur.1 != members;
-            *cur = (id, members);
-            changed
-        };
-        self.view_tx.send_replace(id);
-        if changed || !first {
-            node.on_view_change(merge, id);
+            *cur = (id, v.members.iter().cloned().map(Address::JGroups).collect());
         }
+        self.view_tx.send_replace(id);
+        node.on_view_change(merge, id);
     }
 
     /// Leave the cluster and stop the background tasks.
@@ -340,5 +336,27 @@ impl TopologyTransport for JGroupsTopologyTransport {
 
     fn send_to(&self, target: &Address, command: TopologyCommand) {
         let _ = self.outbound.send((Some(to_jgroups(target)), command.to_bytes()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jgroups::wire::view::View;
+
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_view_that_is_not_newer_is_rejected() {
+        let stack = r#"<config><TCP bind_addr="127.0.0.1" bind_port="0" port_range="0"/><TCPPING initial_hosts="" port_range="0"/></config>"#;
+        let transport = JGroupsTopologyTransport::connect(stack, "outdated-view").await.expect("the channel connects");
+        let node = TopologyNode::new(transport.clone(), crate::topology::node::short_timeouts());
+        let me = to_jgroups(&transport.address());
+        let view = |id| View::create(me.clone(), id, vec![me.clone()]);
+        let joined = transport.view_id();
+        transport.apply_view(&node, &view(i64::from(joined) + 5), false);
+        assert_eq!(transport.view_id(), joined + 5);
+        transport.apply_view(&node, &view(i64::from(joined) + 4), false);
+        assert_eq!(transport.view_id(), joined + 5);
+        transport.disconnect().await;
     }
 }
