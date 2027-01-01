@@ -2,14 +2,16 @@
 """An infinispan-rs member and two Infinispan 15.0.19.Final members on one cache, each in its own container.
 
 Writes of every member are read on every member; members of either kind join, leave and are killed, the coordinator included,
-and after each step every member must report one same stable topology and hold every entry. The cluster executor runs
-between them, a Java member is refused by a Rust one whose blocking executor is full, and members of both kinds select
-each other by site, rack and machine. It fails on the first thing that does not happen.
+and after each step every member must report one same stable topology and hold every entry. Entries are also removed
+while a member joins, with the Rust member and Java members on either side of the state transfer; the joiner must hold
+none of them. The cluster executor runs between them, a Java member is refused by a Rust one whose blocking executor is
+full, and members of both kinds select each other by site, rack and machine. It fails on the first thing that does not
+happen.
 
-It runs five clusters: a REPL_SYNC cache; a DIST_SYNC cache with two owners, through the same steps, where every
-member reads every entry, each entry is held by exactly two members, and each member writes a key of every primary and
-backup; and a DIST_SYNC cache with one owner, through joins only (a leaving member takes its only copies with it);
-and one of each mode, the DIST_SYNC one with two owners, whose members have a site, rack and machine.
+The clusters, one after the other: a REPL_SYNC cache; a DIST_SYNC cache with two owners, through the same steps, where
+every member reads every entry, each entry is held by exactly two members, and each member writes a key of every primary
+and backup; a DIST_SYNC cache with one owner, through joins and a leave that takes the only copies with it; then, each
+with a REPL_SYNC cache and a DIST_SYNC one with two owners, members that have a site, rack and machine, and the removals.
 
 Needs Docker and the sibling checkouts jgroups-rs and caffeine-rs. Images are built for the host's architecture.
 
@@ -449,6 +451,33 @@ class Cluster:
             member.expect("sdrain", f"OK {count} {total}")
         print(f"PASS iterations of {[m.name for m in stayed]} held through {what}: {count} entries each", flush=True)
 
+    def removes_through_a_join(self, joiner, remover, n=2000):
+        """`remover` removes entries while `joiner` joins and receives state from the others: none comes back on it.
+
+        The members that were up are not checked. A remove run again on a new primary owner that had applied it as a
+        backup is not sent on by a 15.0.19 member, so now and then one of them keeps an entry, in a cluster of Java
+        members alone too."""
+        self.runs += 1
+        prefix = f"gone{self.runs}-"
+        by = self.members[remover]
+        by.expect(f"fill {prefix} {n}", "OK")
+        member = Member(joiner, self.runs, self.owners)
+        deadline = time.monotonic() + TIMEOUT
+        while int(by.ask("topology").split(" ")[3]) == len(self.members):
+            if time.monotonic() > deadline:
+                raise Failure(f"{joiner} did not appear in {remover}'s topology")
+            time.sleep(0.01)
+        for i in range(n):
+            by.send(f"remove {prefix}{i}")
+        for i in range(n):
+            by.answer(f"remove {prefix}{i}")
+        member.answer("JOINED")
+        self.members[joiner] = member
+        self.stable()
+        # `check` counts what is not there: all of them
+        member.expect(f"check {prefix} {n}", f"BAD {n}")
+        print(f"PASS {n} entries removed by {remover} while {joiner} joined {[m for m in self.members if m != joiner]}: it holds none", flush=True)
+
     def step(self, what):
         topology = self.verify()
         self.exchange()
@@ -545,6 +574,25 @@ def one_owner(cluster):
     cluster.leave_with_the_only_copies("rs")
 
 
+# who is up, who joins and who removes meanwhile: the Rust member among the givers of state to a Java joiner, as its
+# coordinator and not, and the Rust member receiving from Java members
+REMOVALS = ((("java1", "rs"), "java2", "java1"), (("rs", "java1"), "java2", "rs"), (("java1", "java2"), "rs", "java1"))
+
+
+def removals(owners):
+    """A new cluster for each layout: a member that left would still be dialled by the others for a while."""
+    for up, joiner, remover in REMOVALS:
+        cluster = Cluster(owners)
+        for name in up:
+            cluster.start(name)
+        cluster.removes_through_a_join(joiner, remover)
+        cleanup_members()
+
+
+def cleanup_members():
+    docker("rm", "-f", "-v", *(f"{PREFIX}-{n}" for n in NAMES), check=False, capture_output=True)
+
+
 def cleanup():
     docker("rm", "-f", "-v", *(f"{PREFIX}-{n}" for n in (*NAMES, "build")), check=False, capture_output=True)
     docker("network", "rm", PREFIX, check=False, capture_output=True)
@@ -553,11 +601,12 @@ def cleanup():
 def main():
     cleanup()
     build()
-    for owners, steps in ((0, scenario), (2, scenario), (1, one_owner), (0, locations), (2, locations)):
+    runs = ((0, scenario), (2, scenario), (1, one_owner), (0, locations), (2, locations), (0, removals), (2, removals))
+    for owners, steps in runs:
         print("CACHE " + (f"DIST_SYNC, {owners} owners" if owners else "REPL_SYNC"), flush=True)
         docker("network", "create", PREFIX, stdout=subprocess.DEVNULL)
         try:
-            steps(Cluster(owners))
+            steps(owners) if steps is removals else steps(Cluster(owners))
         except Failure as failure:
             print(f"FAIL {failure}", file=sys.stderr)
             print(f"logs: {CACHE / 'logs'}", file=sys.stderr)
