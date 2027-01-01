@@ -3,7 +3,8 @@
 //! `ByteString` (length byte + UTF-8), then the command's parameters. A data write travels inside a
 //! `SingleRpcCommand` (id 1, `commands/remote/SingleRpcCommand.java:50-57`: `writeObject(command)`).
 
-use super::object::CacheObject;
+use super::compute_function::ShippedFunction;
+use super::object::{CacheObject, UserValue};
 use crate::marshall::marshall_util::{marshall_size, unmarshall_size};
 use crate::statetransfer::chunk::StateChunk;
 use crate::statetransfer::int_set::IntSet;
@@ -173,6 +174,40 @@ impl CacheRpcCommand {
             }
         }
         o.into_bytes()
+    }
+
+    /// The keys, values and shipped function the command carries that the user marshaller wrote.
+    pub fn user_values(&self) -> Vec<&UserValue> {
+        fn add<'a>(out: &mut Vec<&'a UserValue>, objects: &[&'a CacheObject]) {
+            out.extend(objects.iter().filter_map(|o| match o {
+                CacheObject::User(u) => Some(u),
+                _ => None,
+            }));
+        }
+        let mut out = Vec::new();
+        match &self.payload {
+            CacheRpcPayload::Single(c) => match c {
+                WriteCommand::Put(c) => add(&mut out, &[&c.key, &c.value]),
+                WriteCommand::Compute(c) => {
+                    add(&mut out, &[&c.key]);
+                    if let ShippedFunction::User(f) = &c.function.function {
+                        out.push(f);
+                    }
+                }
+                WriteCommand::Replace(c) => add(&mut out, &[&c.key, &c.old_value, &c.new_value]),
+                WriteCommand::Remove(c) => add(&mut out, &[&c.key, &c.value]),
+                WriteCommand::RemoveExpired(c) => add(&mut out, &[&c.key, &c.value]),
+                WriteCommand::Clear(_) => {}
+            },
+            CacheRpcPayload::ClusteredGet(g) => add(&mut out, &[&g.key]),
+            CacheRpcPayload::StateResponse(s) => {
+                for entry in s.chunks.iter().flat_map(|c| &c.entries) {
+                    add(&mut out, &[&entry.key, &entry.value]);
+                }
+            }
+            CacheRpcPayload::StateStart(_) | CacheRpcPayload::StateCancel(_) => {}
+        }
+        out
     }
 
     /// Reads a command from its bytes.

@@ -66,7 +66,7 @@ fn replicable_commands_marshalling() {
     let key = CacheObject::string("key");
     let id = CommandInvocationId::generate(member(0));
     let commands = [
-        WriteCommand::Put(PutKeyValue {
+        WriteCommand::Put(PutKeyValue { internal_metadata: None,
             key: CacheObject::string("k"),
             value: CacheObject::string("v"),
             segment: 0,
@@ -78,7 +78,7 @@ fn replicable_commands_marshalling() {
             return_entry: false,
             topology_id: 0,
         }),
-        WriteCommand::Remove(Remove {
+        WriteCommand::Remove(Remove { internal_metadata: None,
             key: key.clone(),
             value: CacheObject::Null,
             return_entry: false,
@@ -89,7 +89,7 @@ fn replicable_commands_marshalling() {
             invocation_id: id.clone(),
             topology_id: 0,
         }),
-        WriteCommand::Replace(Replace {
+        WriteCommand::Replace(Replace { internal_metadata: None,
             key: key.clone(),
             old_value: CacheObject::string("oldvalue"),
             new_value: CacheObject::string("newvalue"),
@@ -126,7 +126,7 @@ fn internal_cache_entry_marshalling() {
     for (created, lifespan, last_used, max_idle) in
         [(-1, -1, -1, -1), (now, 1000, -1, -1), (-1, -1, now, 2000), (now, 1000, now, 2000)]
     {
-        let entry = InternalCacheEntry {
+        let entry = InternalCacheEntry { internal_metadata: None,
             key: CacheObject::string("key"),
             value: CacheObject::string("value"),
             metadata: None,
@@ -146,7 +146,7 @@ fn internal_cache_entry_marshalling() {
 fn internal_cache_value_marshalling() {
     for mortal in [None, Some((1_700_000_000_123, 10_000))] {
         for transient in [None, Some((1_700_000_000_456, 20_000))] {
-            let value = InternalCacheValue { value: CacheObject::string("v"), mortal, transient, metadata: None };
+            let value = InternalCacheValue { internal_metadata: None, value: CacheObject::string("v"), mortal, transient, metadata: None };
             response_round_trip(&Response::Successful(Some(Box::new(ResponseValue::InternalCacheValue(value)))));
         }
     }
@@ -155,7 +155,7 @@ fn internal_cache_value_marshalling() {
 #[test]
 fn transient_internal_cache_values_match_java() {
     for (name, mortal) in [("resp:icv-transient", None), ("resp:icv-transient-mortal", Some((1_700_000_000_123, 10_000)))] {
-        let value = InternalCacheValue { value: CacheObject::string("v"), mortal, transient: Some((1_700_000_000_456, 20_000)), metadata: None };
+        let value = InternalCacheValue { internal_metadata: None, value: CacheObject::string("v"), mortal, transient: Some((1_700_000_000_456, 20_000)), metadata: None };
         let bytes = response_round_trip(&Response::Successful(Some(Box::new(ResponseValue::InternalCacheValue(value)))));
         assert_eq!(hex(&bytes), hex(&vector(name)), "{name}");
     }
@@ -167,7 +167,7 @@ fn long_put_key_value_command() {
     value.push_str(&"0123456789abcdef".repeat(64));
     let command = CacheRpcCommand::single(
         "___defaultcache",
-        WriteCommand::Put(PutKeyValue {
+        WriteCommand::Put(PutKeyValue { internal_metadata: None,
             key: CacheObject::string("SESSION"),
             value: CacheObject::string(&value),
             segment: 0,

@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+use crate::protostream::persistence::PrivateMetadata;
+use crate::protostream::{self, Message};
 use crate::commands::metadata::Metadata;
 use crate::marshall::error::{Error, Result};
 use crate::marshall::global::{self, Value};
@@ -91,6 +93,20 @@ impl ObjectOutput {
         self.w.write_raw(&wrap_unknown(u.bytes()));
     }
 
+    /// `writeObject(PrivateMetadata)`: `null`, or the message of `persistence.core.proto` as the `GlobalMarshaller`
+    /// writes it, in a `WrappedMessage` of its own (no `MarshallableUserObject` around it).
+    pub fn write_private_metadata(&mut self, m: Option<&PrivateMetadata>) {
+        match m {
+            None => self.write_null(),
+            Some(m) => {
+                let wrapped = m.to_value().expect("a version always encodes").to_bytes();
+                self.w.write_unsigned_byte(ID_UNKNOWN);
+                self.w.write_int(wrapped.len() as i32);
+                self.w.write_raw(&wrapped);
+            }
+        }
+    }
+
     /// `UnsignedNumeric.writeUnsignedInt`: 7-bit groups, least significant first.
     pub fn write_unsigned_int(&mut self, mut v: u32) {
         while v & !0x7f != 0 {
@@ -102,6 +118,25 @@ impl ObjectOutput {
 }
 
 impl ObjectInput<'_> {
+    /// `readObject()` for a `PrivateMetadata`, which may be `null`.
+    pub fn read_private_metadata(&mut self) -> Result<Option<PrivateMetadata>> {
+        match self.r.read_unsigned_byte()? {
+            ID_NULL => Ok(None),
+            ID_UNKNOWN => {
+                let len = self.r.read_int()?;
+                let len = usize::try_from(len).map_err(|_| Error::Malformed("negative PrivateMetadata length".into()))?;
+                let invalid = |e: protostream::Error| Error::Malformed(e.to_string());
+                match protostream::wrapped::Value::from_bytes(self.r.read_raw(len)?).map_err(invalid)? {
+                    protostream::wrapped::Value::Message { ty, body } if ty == PrivateMetadata::TYPE => {
+                        PrivateMetadata::from_bytes(&body).map(Some).map_err(invalid)
+                    }
+                    other => Err(Error::Malformed(format!("not a PrivateMetadata: {other:?}"))),
+                }
+            }
+            tag => Err(Error::UnknownTag { what: "PrivateMetadata type byte", value: tag.into() }),
+        }
+    }
+
     /// `readObject()` for a cache key or value.
     pub fn read_cache_object(&mut self) -> Result<CacheObject> {
         let mut peek = self.r;
@@ -166,7 +201,7 @@ pub const ID_TRANSIENT_MORTAL_VALUE: u8 = 14;
 /// `ImmortalCacheValue`, `MortalCacheValue`, `TransientCacheValue` and `TransientMortalCacheValue`
 /// (`container/entries/*CacheValue.java`, externalizers ids 11 to 14), and the `Metadata*CacheValue` classes
 /// (`container/entries/metadata/`, ids 42 to 45) of an entry that stores its metadata: what a `ClusteredGetCommand`
-/// returns. `PrivateMetadata` is `null`.
+/// returns.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InternalCacheValue {
     /// The value.
@@ -178,6 +213,8 @@ pub struct InternalCacheValue {
     /// The metadata of a `Metadata*CacheValue`. The durations of `mortal` and `transient` are then its own: they
     /// are not written beside it.
     pub metadata: Option<Metadata>,
+    /// The entry's version, when it has one.
+    pub internal_metadata: Option<PrivateMetadata>,
 }
 
 impl ObjectOutput {
@@ -204,7 +241,7 @@ impl ObjectOutput {
             Some(_) => plain - ID_IMMORTAL_VALUE + ID_METADATA_IMMORTAL_VALUE,
         });
         self.write_cache_object(&v.value);
-        self.write_null(); // PrivateMetadata
+        self.write_private_metadata(v.internal_metadata.as_ref());
         if let Some(m) = &v.metadata {
             self.write_metadata(Some(m));
         }
@@ -247,9 +284,7 @@ impl ObjectInput<'_> {
             other => return Err(Error::UnknownTag { what: "InternalCacheValue externalizer id", value: other as i64 }),
         };
         let value = self.read_cache_object()?;
-        if self.r.read_unsigned_byte()? != ID_NULL {
-            return Err(Error::Malformed("PrivateMetadata is not modelled".into()));
-        }
+        let internal_metadata = self.read_private_metadata()?;
         let metadata = if stores_metadata {
             Some(self.read_metadata()?.ok_or_else(|| Error::Malformed("null metadata".into()))?)
         } else {
@@ -275,6 +310,6 @@ impl ObjectInput<'_> {
             }
             _ => None,
         };
-        Ok(InternalCacheValue { value, mortal, transient, metadata })
+        Ok(InternalCacheValue { value, mortal, transient, metadata, internal_metadata })
     }
 }

@@ -79,7 +79,7 @@ fn put_commands_match_java() {
     assert_eq!(p.topology_id, 7);
     assert_eq!(p.metadata, Some(Metadata::DEFAULT));
     // rebuild it from scratch with the fields the Java call implied
-    let mine = WriteCommand::Put(PutKeyValue {
+    let mine = WriteCommand::Put(PutKeyValue { internal_metadata: None,
         key: s("k1"),
         value: vw("v1", 1),
         segment: p.segment,
@@ -114,7 +114,7 @@ fn compute_command_with_the_mockserver_lambda_matches_java() {
     assert_eq!(lambda(&c.function.function).captured_args, vec![s("first")]);
     assert!(c.function.key_conversion.is_key);
     assert!(!c.function.value_conversion.is_key);
-    let mine = WriteCommand::Compute(Compute {
+    let mine = WriteCommand::Compute(Compute { internal_metadata: None,
         key: s("kc"),
         compute_if_present: false,
         function: BiFunctionMapper::for_default_cache(CacheLambda::mockserver_put(s("first"))),
@@ -154,7 +154,7 @@ fn replace_remove_and_clear_match_java() {
     let WriteCommand::Replace(r) = &java else { panic!() };
     assert_eq!(r.value_matcher, ValueMatcher::MatchExpected);
     assert_eq!(r.metadata.unwrap().version, Some(NumericVersion(1)), "VersionInterceptor stamps a NumericVersion");
-    let mine = WriteCommand::Replace(Replace {
+    let mine = WriteCommand::Replace(Replace { internal_metadata: None,
         key: s("kc"),
         old_value: vw("second", 2),
         new_value: vw("third", 3),
@@ -172,7 +172,7 @@ fn replace_remove_and_clear_match_java() {
     let WriteCommand::Remove(r) = &java else { panic!() };
     assert_eq!(r.value_matcher, ValueMatcher::MatchAlways);
     assert!(r.value.is_null() && !java.is_conditional());
-    let mine = WriteCommand::Remove(Remove {
+    let mine = WriteCommand::Remove(Remove { internal_metadata: None,
         key: s("k3"),
         value: CacheObject::Null,
         return_entry: false,
@@ -223,8 +223,8 @@ fn write_responses_match_java() {
         ("resp:successful-false", Response::Successful(Some(Box::new(ResponseValue::Boolean(false))))),
         ("resp:unsuccessful-value", Response::Unsuccessful(Some(Box::new(ResponseValue::Object(vw("v", 9)))))),
         ("resp:unsuccessful-null", Response::Unsuccessful(None)),
-        ("resp:icv-immortal", Response::Successful(Some(Box::new(ResponseValue::InternalCacheValue(InternalCacheValue { value: vw("v", 9), mortal: None, transient: None, metadata: None }))))),
-        ("resp:icv-mortal", Response::Successful(Some(Box::new(ResponseValue::InternalCacheValue(InternalCacheValue { value: vw("v", 9), mortal: Some((1_700_000_000_123, 10_000)), transient: None, metadata: None }))))),
+        ("resp:icv-immortal", Response::Successful(Some(Box::new(ResponseValue::InternalCacheValue(InternalCacheValue { internal_metadata: None, value: vw("v", 9), mortal: None, transient: None, metadata: None }))))),
+        ("resp:icv-mortal", Response::Successful(Some(Box::new(ResponseValue::InternalCacheValue(InternalCacheValue { internal_metadata: None, value: vw("v", 9), mortal: Some((1_700_000_000_123, 10_000)), transient: None, metadata: None }))))),
         ("resp:exception-timeout", Response::exception(ExceptionKind::Generic(infinispan::topology::messages::TIMEOUT_EXCEPTION.into()), Some("ISPN000299: Unable to acquire lock after 10 seconds for key k and requestor r".into()))),
         ("resp:exception-outdated-same", Response::exception(ExceptionKind::OutdatedTopology { retry_same_topology: true }, None)),
         ("resp:exception-outdated-next", Response::exception(ExceptionKind::OutdatedTopology { retry_same_topology: false }, None)),

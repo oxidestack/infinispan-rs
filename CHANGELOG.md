@@ -21,6 +21,7 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
   share a cluster: see [upgrading](docs/guide/upgrading.md).
 - `BiFunctionMapper.function` is a `ShippedFunction` (the Java lambda or an object of the application's schema), and
   `CacheConfig` has a `schema` field.
+- The write commands, `InternalCacheEntry` and `InternalCacheValue` have an `internal_metadata` field.
 
 ### Features
 
@@ -28,9 +29,12 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
   Its bi-functions are sent by `compute` and run on every owner, its messages with a `hashCode` are usable as keys, and
   those with an `equals` compare in conditional writes. `protostream::persistence` has the `persistence.core.proto`
   types that go with an entry.
+- A node with a schema answers a request whose key, value or function its schema cannot read with the exception Java
+  answers, before it runs it.
 
 ### Bug fixes
 
+- A command, state chunk or cache value that carries a `PrivateMetadata` is read and written; before, it was refused.
 - An exception response with a cause or suppressed exceptions, or of any exception class of
   `ThrowableExternalizer` but a write skew, is read and written; before, it was refused as malformed.
   `Response::Exception` now holds a `Throwable`.

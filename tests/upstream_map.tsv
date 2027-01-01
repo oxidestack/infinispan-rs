@@ -456,3 +456,5 @@ user_schema::functions_and_consumers_are_registered_by_type	own	-	-
 user_schema::persistence_types_match_java	own	-	-
 user_schema::hostile_user_objects_are_errors	own	-	-
 user_schema::compute_ships_the_function_to_every_owner_and_message_keys_have_a_segment	own	-	-
+user_schema::private_metadata_of_commands_state_and_values_is_read_and_written_as_java_writes_it	own	-	-
+user_schema::a_request_with_an_unregistered_value_is_answered_as_java_answers_it	own	-	-

@@ -272,7 +272,7 @@ async fn a_remove_expired_for_an_entry_that_changed_is_not_applied() {
     put_expiring(&cache0, &key, "current", 1000).await;
     let cl = listen(&cache0);
     let expire = |value: &str, lifespan: i64| {
-        WriteCommand::RemoveExpired(RemoveExpired {
+        WriteCommand::RemoveExpired(RemoveExpired { internal_metadata: None,
             key: key.clone(),
             value: s(value),
             lifespan: Some(lifespan),
@@ -310,7 +310,7 @@ async fn the_primary_accepts_a_peers_expiration_within_the_clock_buffer_only() {
     let key = key_with_primary(&f.c, CACHE_NAME, 0);
     put_expiring(&cache0, &key, "v", 1000).await;
     let expire = || {
-        WriteCommand::RemoveExpired(RemoveExpired {
+        WriteCommand::RemoveExpired(RemoveExpired { internal_metadata: None,
             key: key.clone(),
             value: s("v"),
             lifespan: Some(1000),

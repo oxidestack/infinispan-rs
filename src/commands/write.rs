@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use super::compute_function::BiFunctionMapper;
 use super::metadata::Metadata;
 use super::object::CacheObject;
+use crate::protostream::persistence::PrivateMetadata;
 use crate::ch::address::Address;
 use crate::marshall::error::{Error, Result};
 use crate::marshall::marshall_util::{marshall_enum_ordinal, unmarshall_enum_ordinal};
@@ -166,11 +167,6 @@ impl ObjectOutput {
     fn write_value_matcher(&mut self, m: ValueMatcher) {
         marshall_enum_ordinal(&mut self.w, Some(m as u8));
     }
-
-    /// `PrivateMetadata` is only ever `null` here (IRAC and entry versioning are not part of this path).
-    fn write_internal_metadata(&mut self) {
-        self.write_null();
-    }
 }
 
 impl ObjectInput<'_> {
@@ -187,13 +183,6 @@ impl ObjectInput<'_> {
 
     fn read_value_matcher(&mut self) -> Result<ValueMatcher> {
         ValueMatcher::from_ordinal(unmarshall_enum_ordinal(&mut self.r)?.ok_or_else(|| Error::Malformed("null ValueMatcher".into()))?)
-    }
-
-    fn read_internal_metadata(&mut self) -> Result<()> {
-        if self.r.read_unsigned_byte()? != ID_NULL {
-            return Err(Error::Malformed("PrivateMetadata is not modelled".into()));
-        }
-        Ok(())
     }
 }
 
@@ -220,6 +209,8 @@ pub struct PutKeyValue {
     pub return_entry: bool,
     /// The topology the command was sent in; a node in a newer one asks for a retry.
     pub topology_id: i32,
+    /// The `PrivateMetadata` the command carries: the version of a versioned write.
+    pub internal_metadata: Option<PrivateMetadata>,
 }
 
 /// `ComputeCommand` (`commands/write/ComputeCommand.java`): `compute` and `computeIfPresent`.
@@ -241,6 +232,8 @@ pub struct Compute {
     pub flags: i64,
     /// The topology the command was sent in; a node in a newer one asks for a retry.
     pub topology_id: i32,
+    /// The `PrivateMetadata` the command carries: the version of a versioned write.
+    pub internal_metadata: Option<PrivateMetadata>,
 }
 
 /// `ReplaceCommand` (`commands/write/ReplaceCommand.java`): `replace`, conditional or not.
@@ -266,6 +259,8 @@ pub struct Replace {
     pub invocation_id: CommandInvocationId,
     /// The topology the command was sent in; a node in a newer one asks for a retry.
     pub topology_id: i32,
+    /// The `PrivateMetadata` the command carries: the version of a versioned write.
+    pub internal_metadata: Option<PrivateMetadata>,
 }
 
 /// `RemoveCommand` (`commands/write/RemoveCommand.java`): `remove`, conditional or not.
@@ -289,6 +284,8 @@ pub struct Remove {
     pub invocation_id: CommandInvocationId,
     /// The topology the command was sent in; a node in a newer one asks for a retry.
     pub topology_id: i32,
+    /// The `PrivateMetadata` the command carries: the version of a versioned write.
+    pub internal_metadata: Option<PrivateMetadata>,
 }
 
 /// `RemoveExpiredCommand` (`commands/write/RemoveExpiredCommand.java`): removes an entry found expired in
@@ -312,6 +309,8 @@ pub struct RemoveExpired {
     pub invocation_id: CommandInvocationId,
     /// The topology the command was sent in; a node in a newer one asks for a retry.
     pub topology_id: i32,
+    /// The `PrivateMetadata` the command carries: the version of a versioned write.
+    pub internal_metadata: Option<PrivateMetadata>,
 }
 
 /// `ClearCommand` (`commands/write/ClearCommand.java`): removes every entry.
@@ -507,7 +506,7 @@ impl WriteCommand {
                 o.write_invocation_id(&c.invocation_id);
                 o.w.write_long(flags::without_remotable(c.flags));
                 o.w.write_boolean(c.put_if_absent);
-                o.write_internal_metadata();
+                o.write_private_metadata(c.internal_metadata.as_ref());
                 o.w.write_boolean(c.return_entry);
                 o.w.write_int(c.topology_id);
             }
@@ -519,7 +518,7 @@ impl WriteCommand {
                 o.write_metadata(c.metadata.as_ref());
                 o.write_invocation_id(&c.invocation_id);
                 o.w.write_long(flags::without_remotable(c.flags));
-                o.write_internal_metadata();
+                o.write_private_metadata(c.internal_metadata.as_ref());
                 o.w.write_int(c.topology_id);
             }
             Self::Replace(c) => {
@@ -532,7 +531,7 @@ impl WriteCommand {
                 o.write_value_matcher(c.value_matcher);
                 o.w.write_long(flags::without_remotable(c.flags));
                 o.write_invocation_id(&c.invocation_id);
-                o.write_internal_metadata();
+                o.write_private_metadata(c.internal_metadata.as_ref());
                 o.w.write_int(c.topology_id);
             }
             Self::Remove(c) => {
@@ -544,7 +543,7 @@ impl WriteCommand {
                 o.w.write_long(flags::without_remotable(c.flags));
                 o.write_value_matcher(c.value_matcher);
                 o.write_invocation_id(&c.invocation_id);
-                o.write_internal_metadata();
+                o.write_private_metadata(c.internal_metadata.as_ref());
                 o.w.write_int(c.topology_id);
             }
             // RemoveExpiredCommand.writeTo (`:94-107`): the invocation id comes first
@@ -562,7 +561,7 @@ impl WriteCommand {
                 }
                 o.w.write_boolean(c.max_idle);
                 o.w.write_long(flags::without_remotable(c.flags));
-                o.write_internal_metadata();
+                o.write_private_metadata(c.internal_metadata.as_ref());
                 o.w.write_int(c.topology_id);
             }
             Self::Clear(c) => {
@@ -587,10 +586,10 @@ impl WriteCommand {
                 let invocation_id = i.read_invocation_id()?;
                 let flags = i.r.read_long()?;
                 let put_if_absent = i.r.read_boolean()?;
-                i.read_internal_metadata()?;
+                let internal_metadata = i.read_private_metadata()?;
                 let return_entry = i.r.read_boolean()?;
                 let topology_id = i.r.read_int()?;
-                Self::Put(PutKeyValue { key, value, segment, metadata, value_matcher, invocation_id, flags, put_if_absent, return_entry, topology_id })
+                Self::Put(PutKeyValue { key, value, segment, metadata, value_matcher, invocation_id, flags, put_if_absent, return_entry, topology_id, internal_metadata })
             }
             COMPUTE_COMMAND_ID => {
                 let key = i.read_cache_object()?;
@@ -600,9 +599,9 @@ impl WriteCommand {
                 let metadata = i.read_metadata()?;
                 let invocation_id = i.read_invocation_id()?;
                 let flags = i.r.read_long()?;
-                i.read_internal_metadata()?;
+                let internal_metadata = i.read_private_metadata()?;
                 let topology_id = i.r.read_int()?;
-                Self::Compute(Compute { key, compute_if_present, function, segment, metadata, invocation_id, flags, topology_id })
+                Self::Compute(Compute { key, compute_if_present, function, segment, metadata, invocation_id, flags, topology_id, internal_metadata })
             }
             REPLACE_COMMAND_ID => {
                 let key = i.read_cache_object()?;
@@ -614,9 +613,9 @@ impl WriteCommand {
                 let value_matcher = i.read_value_matcher()?;
                 let flags = i.r.read_long()?;
                 let invocation_id = i.read_invocation_id()?;
-                i.read_internal_metadata()?;
+                let internal_metadata = i.read_private_metadata()?;
                 let topology_id = i.r.read_int()?;
-                Self::Replace(Replace { key, old_value, new_value, return_entry, segment, metadata, value_matcher, flags, invocation_id, topology_id })
+                Self::Replace(Replace { key, old_value, new_value, return_entry, segment, metadata, value_matcher, flags, invocation_id, topology_id, internal_metadata })
             }
             REMOVE_COMMAND_ID => {
                 let key = i.read_cache_object()?;
@@ -627,9 +626,9 @@ impl WriteCommand {
                 let flags = i.r.read_long()?;
                 let value_matcher = i.read_value_matcher()?;
                 let invocation_id = i.read_invocation_id()?;
-                i.read_internal_metadata()?;
+                let internal_metadata = i.read_private_metadata()?;
                 let topology_id = i.r.read_int()?;
-                Self::Remove(Remove { key, value, return_entry, segment, metadata, flags, value_matcher, invocation_id, topology_id })
+                Self::Remove(Remove { key, value, return_entry, segment, metadata, flags, value_matcher, invocation_id, topology_id, internal_metadata })
             }
             REMOVE_EXPIRED_COMMAND_ID => {
                 let invocation_id = i.read_invocation_id()?;
@@ -639,9 +638,9 @@ impl WriteCommand {
                 let lifespan = if i.r.read_boolean()? { Some(i.r.read_long()?) } else { None };
                 let max_idle = i.r.read_boolean()?;
                 let flags = i.r.read_long()?;
-                i.read_internal_metadata()?;
+                let internal_metadata = i.read_private_metadata()?;
                 let topology_id = i.r.read_int()?;
-                Self::RemoveExpired(RemoveExpired { key, value, lifespan, max_idle, segment, flags, invocation_id, topology_id })
+                Self::RemoveExpired(RemoveExpired { key, value, lifespan, max_idle, segment, flags, invocation_id, topology_id, internal_metadata })
             }
             CLEAR_COMMAND_ID => {
                 let flags = i.r.read_long()?;
