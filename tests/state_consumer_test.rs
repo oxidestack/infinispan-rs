@@ -98,13 +98,21 @@ async fn complete_and_check_rebalance(f: &Fixture, topology_id: i32) {
     let mut inflight = f.consumer.inflight_request_count();
     assert_eq!(inflight, NUM_SEGMENTS as usize);
     let mut done = 0;
+    let mut answered = Vec::new();
     while done < f.env.start_requests().len().max(1) || f.consumer.has_active_transfers() {
         eventually(|| f.env.start_requests().len() > done || !f.consumer.has_active_transfers()).await;
         if !f.consumer.has_active_transfers() {
             break;
         }
-        let (source, segments) = f.env.start_requests()[done].clone();
+        let request = f.env.start_requests()[done].clone();
         done += 1;
+        // upstream keeps the requests in a map by source: a cancelled task that passed its check late sends
+        // its request again, for the same segments
+        if answered.contains(&request) {
+            continue;
+        }
+        answered.push(request.clone());
+        let (source, segments) = request;
         for s in segments {
             f.consumer.apply_state(&source, topology_id, vec![StateChunk { segment: s, entries: vec![], is_last: true }]).await;
             inflight -= 1;
@@ -168,11 +176,19 @@ async fn test_join_during_state_transfer() {
     eventually(|| !f.env.start_requests().is_empty()).await;
     let (source, segments) = f.env.start_requests()[0].clone();
     let consumer = f.consumer.clone();
-    let blocked = tokio::spawn(async move {
+    let mut blocked = Box::pin(async move {
         consumer
             .apply_state(&source, 22, vec![StateChunk { segment: segments[0], entries: vec![InternalCacheEntry::immortal(CacheObject::string("a"), CacheObject::string("b"))], is_last: true }])
             .await;
     });
+    // upstream calls applyState on the test thread: it has matched the chunk to its transfer and is applying it
+    // before the next topology arrives. Polling once does the same; a spawned task could run after the restart.
+    std::future::poll_fn(|cx| {
+        assert!(blocked.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    assert_eq!(f.env.applied.lock().unwrap().len(), 1);
 
     // merge view update
     no_rebalance(&f, 23, 9, &f.ch2);
@@ -184,7 +200,7 @@ async fn test_join_during_state_transfer() {
 
     // let the apply state complete
     f.env.open_apply();
-    blocked.await.unwrap();
+    blocked.await;
 
     complete_and_check_rebalance(&f, 24).await;
     f.consumer.stop();
