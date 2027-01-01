@@ -111,7 +111,7 @@ impl JGroupsTopologyTransport {
         let inner = Arc::new(Transport::new(stack_xml).await?);
         let view = inner.connect(cluster_name).await?;
         inner.mark_started();
-        let local = Address::JGroups(inner.local_address().clone());
+        let local = Address::JGroups(inner.local_address());
         let id = view.view_id.id as i32;
         let members = view.members.iter().cloned().map(Address::JGroups).collect();
         let (outbound, mut outbound_rx) = tokio::sync::mpsc::unbounded_channel::<(Option<JAddress>, Vec<u8>)>();

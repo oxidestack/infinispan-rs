@@ -32,7 +32,7 @@ env:
   GIT_CONFIG_VALUE_0: "*"
   # The jgroups commit CI builds against (its v5.3 branch). Moved in the commit that ports to a newer one;
   # ci.yml, codeql.yml and release.yml carry the same value.
-  JGROUPS_REV: 6407a32b16e303bf5823c20182978702c3cd51b0
+  JGROUPS_REV: c996ffc6976c21cd71920a0f8f9838826a7b06d6
 
 jobs:
   test:

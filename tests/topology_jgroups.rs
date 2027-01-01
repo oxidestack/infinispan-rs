@@ -42,7 +42,7 @@ async fn start_member(cluster: &str, initial_hosts: &str) -> Member {
 
 fn port_of(m: &Member) -> u16 {
     match m.transport.transport().physical_address() {
-        JAddress::IpAddress { port, .. } => *port,
+        JAddress::IpAddress { port, .. } => port,
         other => panic!("expected an IpAddress, got {other:?}"),
     }
 }
