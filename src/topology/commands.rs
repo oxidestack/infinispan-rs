@@ -5,7 +5,7 @@
 
 use super::cache_topology::{CacheTopology, ConsistentHash, Phase};
 use super::messages::{AvailabilityMode, CacheJoinInfo};
-use super::wire::{ObjectInput, ObjectOutput};
+use super::wire::{ObjectInput, ObjectOutput, require_members};
 use crate::ch::address::Address;
 use crate::marshall::error::{Error, Result};
 use crate::marshall::marshall_util::{
@@ -276,7 +276,8 @@ impl TopologyCommand {
                 let current_ch = i.read_consistent_hash()?;
                 let pending_ch = i.read_consistent_hash()?;
                 let phase = read_phase(&mut i)?;
-                let actual_members = read_collection(&mut i)?.unwrap_or_default();
+                require_hashes(phase, current_ch.as_ref(), pending_ch.as_ref())?;
+                let actual_members = read_members(&mut i)?;
                 let persistent_uuids = read_collection(&mut i)?;
                 let topology_id = i.r.read_int()?;
                 let rebalance_id = i.r.read_int()?;
@@ -291,7 +292,8 @@ impl TopologyCommand {
                 let current_ch = i.read_consistent_hash()?;
                 let pending_ch = i.read_consistent_hash()?;
                 let phase = read_phase(&mut i)?;
-                let actual_members = read_collection(&mut i)?.unwrap_or_default();
+                require_hashes(phase, current_ch.as_ref(), pending_ch.as_ref())?;
+                let actual_members = read_members(&mut i)?;
                 let persistent_uuids = read_collection(&mut i)?;
                 let availability_mode = unmarshall_enum_ordinal(&mut i.r)?.map(AvailabilityMode::from_ordinal).transpose()?;
                 let topology_id = i.r.read_int()?;
@@ -307,7 +309,7 @@ impl TopologyCommand {
                 let cache_name = name(&mut i)?;
                 let current_ch = i.read_consistent_hash()?;
                 let pending_ch = i.read_consistent_hash()?;
-                let actual_members = read_collection(&mut i)?.unwrap_or_default();
+                let actual_members = read_members(&mut i)?;
                 let persistent_uuids = read_collection(&mut i)?;
                 let topology_id = i.r.read_int()?;
                 let rebalance_id = i.r.read_int()?;
@@ -337,6 +339,21 @@ impl TopologyCommand {
 
 fn read_phase(i: &mut ObjectInput) -> Result<Phase> {
     Phase::from_ordinal(unmarshall_enum_ordinal(&mut i.r)?.ok_or_else(|| Error::Malformed("null phase".into()))?)
+}
+
+/// A phase of a rebalance reads or writes the pending hash, and every installed topology has a current one.
+fn require_hashes(phase: Phase, current: Option<&ConsistentHash>, pending: Option<&ConsistentHash>) -> Result<()> {
+    let rebalancing = matches!(phase, Phase::ReadOldWriteAll | Phase::ReadAllWriteAll | Phase::ReadNewWriteAll);
+    if current.is_none() || (rebalancing && pending.is_none()) {
+        return Err(Error::Malformed(format!("a {} topology without its consistent hash", phase.name())));
+    }
+    Ok(())
+}
+
+fn read_members(i: &mut ObjectInput) -> Result<Vec<Address>> {
+    let members = read_collection(i)?.unwrap_or_default();
+    require_members(&members)?;
+    Ok(members)
 }
 
 /// `MarshallUtil.marshallCollection(addresses, out)`: size then `writeObject` of each element.

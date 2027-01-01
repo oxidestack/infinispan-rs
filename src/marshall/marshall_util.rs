@@ -48,6 +48,10 @@ pub fn unmarshall_size(r: &mut ByteReader) -> Result<i32> {
     let mut shift = 6;
     loop {
         let b = r.read_byte()? as u8;
+        // a Java size is an int: 6 bits, then 7 per byte, so the fifth byte ends it with 3 bits to spare
+        if shift > 27 || (shift == 27 && b & !0x0F != 0) {
+            return Err(Error::Malformed("size does not fit an int".into()));
+        }
         i |= ((b & 0x7F) as u32) << shift;
         shift += 7;
         if (b & 0x80) == 0 {
