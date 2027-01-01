@@ -1,7 +1,8 @@
 //! A removal that reaches a joining member while the state holding the removed entry is on its way to it: the member
 //! looks the key up, finds nothing to remove, the state puts the entry, and only then the removal commits. Infinispan
 //! commits the removal of a missing key (`CallInterceptor.visitRemoveCommand` marks the entry removed), so the order
-//! of the two does not matter. Each test holds the messages in that order instead of hoping for it.
+//! of the two does not matter. Each test holds the messages in that order instead of hoping for it. A member receives
+//! state when it joins and when another member leaves and its segments move to it.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Arc;
@@ -104,6 +105,15 @@ impl AfterApplyHook for HoldWrite {
     }
 }
 
+/// How a member comes to receive state.
+#[derive(Clone, Copy, PartialEq)]
+enum Change {
+    /// A third member joins two, and receives.
+    Join,
+    /// The third of three members dies, and the second receives what it now owns.
+    Leave,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Op {
     Remove,
@@ -117,7 +127,7 @@ enum Op {
 const LIFESPAN: Duration = Duration::from_secs(60);
 
 /// `owners` is `None` for a `REPL_SYNC` cache, else the owners of a `DIST_SYNC` one.
-async fn race(owners: Option<i32>, op: Op) {
+async fn race(owners: Option<i32>, change: Change, op: Op) {
     let mut schema = Schema::default();
     schema.bi_function::<Nothing>().unwrap();
     let schema = Arc::new(schema);
@@ -128,9 +138,10 @@ async fn race(owners: Option<i32>, op: Op) {
             None => c,
         }
     };
-    let c = Arc::new(ReplCluster::start_with(2, &[CACHE], &configure).await);
+    let members = if change == Change::Join { 2 } else { 3 };
+    let c = Arc::new(ReplCluster::start_with(members, &[CACHE], &configure).await);
     let ts = Arc::new(ControlledTimeService::new());
-    for node in 0..2 {
+    for node in 0..members {
         c.set_time_service(node, ts.clone());
     }
     let keys: Vec<CacheObject> = (0..64).map(|i| s(&format!("k{i}"))).collect();
@@ -139,12 +150,22 @@ async fn race(owners: Option<i32>, op: Op) {
     }
 
     let state = Arc::new(HoldState { gate: Gate::new(), segment: AtomicI32::new(-1) });
-    let joiner = c.add_started_node();
-    c.nodes.start_node(joiner).await;
-    c.start_cache_with_engine_hook(joiner, CACHE, configure(CacheConfig::new(CACHE)), state.clone()).await.expect("joined");
-    c.set_time_service(joiner, ts.clone());
+    let (receiver, nodes) = match change {
+        Change::Join => {
+            let joiner = c.add_started_node();
+            c.nodes.start_node(joiner).await;
+            c.start_cache_with_engine_hook(joiner, CACHE, configure(CacheConfig::new(CACHE)), state.clone()).await.expect("joined");
+            c.set_time_service(joiner, ts.clone());
+            (joiner, vec![0, 1, 2])
+        }
+        Change::Leave => {
+            c.cache(1, CACHE).engine().set_execute_hook(Some(state.clone()));
+            c.kill_node(2);
+            (1, vec![0, 1])
+        }
+    };
     state.gate.arrived().await;
-    let cache: Cache = c.cache(joiner, CACHE);
+    let cache: Cache = c.cache(receiver, CACHE);
     let segment = state.segment.load(Ordering::SeqCst);
     let key = keys.iter().find(|k| cache.engine().segment_of(k).unwrap() == segment).expect("a key of the held segment").clone();
 
@@ -168,14 +189,13 @@ async fn race(owners: Option<i32>, op: Op) {
         }
     });
 
-    // the write has looked the key up on the joiner, which does not hold it yet
+    // the write has looked the key up on the receiving member, which does not hold it yet
     write.gate.arrived().await;
     state.gate.open();
     eventually("the state is applied", || cache.engine().container.peek_including_expired(&key).is_some()).await;
     write.gate.open();
     running.await.unwrap();
 
-    let nodes: Vec<usize> = (0..=joiner).collect();
     c.nodes.wait_for_no_rebalance(&nodes, CACHE, Duration::from_secs(20)).await.unwrap();
     c.wait_for_engines(Duration::from_secs(20)).await;
     let write_owners = common_dist_cache::owners(&c, 0, &key);
@@ -190,36 +210,43 @@ async fn race(owners: Option<i32>, op: Op) {
 }
 
 macro_rules! races {
-    ($($module:ident: $owners:expr),*) => {$(
+    ($($module:ident: $owners:expr, $change:expr);*) => {$(
         mod $module {
             use super::*;
 
             #[tokio::test(flavor = "multi_thread")]
             async fn remove() {
-                race($owners, Op::Remove).await;
+                race($owners, $change, Op::Remove).await;
             }
             #[tokio::test(flavor = "multi_thread")]
             async fn remove_if() {
-                race($owners, Op::RemoveIf).await;
+                race($owners, $change, Op::RemoveIf).await;
             }
             #[tokio::test(flavor = "multi_thread")]
             async fn replace() {
-                race($owners, Op::Replace).await;
+                race($owners, $change, Op::Replace).await;
             }
             #[tokio::test(flavor = "multi_thread")]
             async fn compute() {
-                race($owners, Op::Compute).await;
+                race($owners, $change, Op::Compute).await;
             }
             #[tokio::test(flavor = "multi_thread")]
             async fn compute_if_present() {
-                race($owners, Op::ComputeIfPresent).await;
+                race($owners, $change, Op::ComputeIfPresent).await;
             }
             #[tokio::test(flavor = "multi_thread")]
             async fn expiration() {
-                race($owners, Op::Expire).await;
+                race($owners, $change, Op::Expire).await;
             }
         }
     )*};
 }
 
-races!(repl_sync: None, one_owner: Some(1), two_owners: Some(2));
+// With one owner the segments of a member that dies go with it, and a `REPL_SYNC` member already holds everything:
+// neither moves state on a leave.
+races!(
+    repl_sync: None, Change::Join;
+    one_owner: Some(1), Change::Join;
+    two_owners: Some(2), Change::Join;
+    two_owners_leave: Some(2), Change::Leave
+);

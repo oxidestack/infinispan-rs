@@ -636,3 +636,9 @@ state_transfer_remove_race_layouts::two_owners::replace	own	-	-
 state_transfer_remove_race_layouts::two_owners::compute	own	-	-
 state_transfer_remove_race_layouts::two_owners::compute_if_present	own	-	-
 state_transfer_remove_race_layouts::two_owners::expiration	own	-	-
+state_transfer_remove_race_layouts::two_owners_leave::remove	own	-	-
+state_transfer_remove_race_layouts::two_owners_leave::remove_if	own	-	-
+state_transfer_remove_race_layouts::two_owners_leave::replace	own	-	-
+state_transfer_remove_race_layouts::two_owners_leave::compute	own	-	-
+state_transfer_remove_race_layouts::two_owners_leave::compute_if_present	own	-	-
+state_transfer_remove_race_layouts::two_owners_leave::expiration	own	-	-
