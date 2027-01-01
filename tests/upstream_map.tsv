@@ -209,6 +209,7 @@ lib::remoting::transport::tests::a_fire_and_forget_message_sent_to_self_is_not_d
 lib::remoting::transport::tests::a_request_before_start_answers_cache_not_found_over_the_real_channel	own	-	-
 lib::remoting::transport::tests::fire_and_forget_arrives_with_the_real_payload_bytes	own	-	-
 lib::remoting::transport::tests::request_and_reply_flags_match_upstreams_constants_on_the_wire	own	-	-
+lib::topology::jgroups_transport::tests::a_view_that_is_not_newer_is_rejected	own	-	-
 listener_registration_test::clustered_listener_is_forced_to_post_observation	own	-	-
 listener_registration_test::clustered_listener_never_registers_the_evicted_handler	own	-	-
 listener_registration_test::clustered_listener_observing_only_pre_is_refused	own	-	-
