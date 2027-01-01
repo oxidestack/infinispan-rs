@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Records tests/vectors/protostream_*.tsv from the unmodified ProtoStream 5.0.14.Final jars (Maven Central, checked
-# by SHA-1) with gen/vectors/Record.java, in a JDK container of the host's own architecture.
+# by SHA-1) with gen/vectors/Record.java (and the test sources of the upstream-protostream submodule), in a JDK container of the host's own architecture.
 #
 # Usage: upstream-tools/protostream-vectors/record.sh [--check]
 #   --check records into a scratch directory and compares with tests/vectors/, exit non-zero on any difference.
@@ -28,11 +28,14 @@ fetch org/infinispan/protostream protostream-processor 5.0.14.Final df4eb8db0d46
 fetch org/jboss/logging jboss-logging 3.6.1.Final 886afbb445b4016a37c8960a7aef6ebd769ce7e5
 
 docker run --rm --name "infinispan-rs-protostream-vectors-$$" --user "$(id -u):$(id -g)" \
-  -v "$HERE/gen:/gen:ro" -v "$WORK:/work" "$IMAGE" sh -ec '
+  -v "$HERE/gen:/gen:ro" -v "$ROOT/upstream-protostream:/upstream:ro" -v "$WORK:/work" "$IMAGE" sh -ec '
+    core=/upstream/core/src/test it=/upstream/integrationtests/src/test
+    models=$it/java/org/infinispan/protostream/integrationtests/processor/marshaller/model
     cp="$(ls /work/libs/*.jar | tr "\n" ":")"
     mkdir /work/classes /work/generated
-    javac -proc:full -nowarn -cp "$cp" -d /work/classes -s /work/generated /gen/vectors/*.java
-    java -cp "/work/classes:$cp" vectors.Record /work/out
+    javac -proc:full -nowarn -cp "$cp" -sourcepath "$core/java:$it/java" -d /work/classes -s /work/generated \
+      /gen/vectors/*.java "$models/FootballSchema.java" "$models/MapSchema.java"
+    java -cp "/work/classes:$core/resources:$it/proto:$cp" vectors.Record /work/out
   '
 
 if [[ "${1:-}" == "--check" ]]; then

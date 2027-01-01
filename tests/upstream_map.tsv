@@ -420,3 +420,17 @@ write_commands_wire::replace_remove_and_clear_match_java	own	-	-
 write_commands_wire::the_compute_lambda_captured_from_the_mixed_cluster_wire_matches_both_encoders	own	-	-
 write_commands_wire::the_compute_lambda_runs_its_rust_equivalent	own	-	-
 write_commands_wire::write_responses_match_java	own	-	-
+protostream_marshalling_test::test_marshall_user_using_byte_array	adapted	MarshallingTest#testMarshallUserUsingByteArray	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector
+protostream_marshalling_test::test_marshall_account	adapted	MarshallingTest#testMarshallAccount	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector; a fixed creation date
+protostream_protobuf_util_test::test_message_wrapping	adapted	ProtobufUtilTest#testMessageWrapping	hand-written User codec; Value::write stands for a WrappedMessage object; bytes held to the recorded vector
+protostream_protobuf_util_test::test_array_of_enum	adapted	ProtobufUtilTest#testArrayOfEnum	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector
+protostream_full_buffer_read_test::test_full_array_marshaller	adapted	FullBufferReadTest#testFullArrayMarshaller	the body of the wrapped message stands for fullBufferArray()
+protostream_serialization_context_impl_test::test_marshaller_provider	adapted	SerializationContextImplTest#testMarshallerProvider	no marshaller provider: the codec is named by the caller; bytes held to the recorded vector
+protostream_generic_object_test::test_marshaller_provider_dynamic_types	adapted	GenericObjectTest#testMarshallerProviderDynamicTypes	no marshaller provider or descriptor: the test lists the fields of each type name
+protostream_top_level_array_test::test_custom_int_array_marshalling	adapted	TopLevelArrayTest#testCustomIntArrayMarshalling	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector
+protostream_top_level_array_test::test_custom_message_array_marshalling	adapted	TopLevelArrayTest#testCustomMessageArrayMarshalling	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector
+protostream_compliance_test::test_map	adapted	ComplianceTest#testMap	compared with ProtoStream's recorded bytes, not with protobuf-java's; maps held as ordered pairs
+protostream_generated_marshaller_test::test_maps	adapted	GeneratedMarshallerTest#testMaps	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector; a fixed UUID
+protostream_generated_marshaller_test::test_map_of_long	adapted	GeneratedMarshallerTest#testMapOfLong	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector
+protostream_generated_marshaller_test::proto2_null_fields	adapted	GeneratedMarshallerTest#proto2NullFields	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector
+protostream_generated_marshaller_test::proto3_allow_null_fields	adapted	GeneratedMarshallerTest#proto3AllowNullFields	a hand-written codec stands for the Java marshaller; bytes held to the recorded vector

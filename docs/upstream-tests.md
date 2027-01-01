@@ -1282,11 +1282,11 @@ needs the sources: `git submodule update --init`.
 
 | Class | Scope | State | Reason |
 |---|---|---|---|
-| `protostream/core/MarshallingTest` | in | not yet | ProtoStream codec |
+| `protostream/core/MarshallingTest` | in | adapted | ProtoStream codec |
 | `protostream/core/ProtoLockTest` | out | - | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
-| `protostream/core/ProtobufParserTest` | in | not yet | ProtoStream codec |
-| `protostream/core/ProtobufUtilTest` | in | partial 2/5 | ProtoStream codec |
-| `protostream/core/SchemaEvolutionTest` | in | not yet | ProtoStream codec |
+| `protostream/core/ProtobufParserTest` | out | - | testTagHandler walks a message by its descriptor with ProtobufParser: the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
+| `protostream/core/ProtobufUtilTest` | in | adapted | ProtoStream codec |
+| `protostream/core/SchemaEvolutionTest` | out | - | testSchemaEvolution compares two parsed .proto files: the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
 | `protostream/core/WrappingTest` | in | adapted | ProtoStream codec |
 | `protostream/core/annotations/impl/ReservedProcessorTest` | out | - | the annotation processor, a Java compile-time code generator: message codecs are written in Rust |
 | `protostream/core/annotations/impl/testdomain/AddressAdapter` | out | - | shared base or helper of other classes, no test method of its own |
@@ -1328,13 +1328,13 @@ needs the sources: `git submodule update --init`.
 | `protostream/core/domain/schema/ItemMarshaller` | out | - | shared base or helper of other classes, no test method of its own |
 | `protostream/core/domain/schema/ItemSchemaImpl` | out | - | shared base or helper of other classes, no test method of its own |
 | `protostream/core/impl/ElementContainerTest` | in | no test methods | ProtoStream codec |
-| `protostream/core/impl/FullBufferReadTest` | in | not yet | ProtoStream codec |
-| `protostream/core/impl/GenericObjectTest` | in | not yet | ProtoStream codec |
-| `protostream/core/impl/SerializationContextImplTest` | in | not yet | ProtoStream codec |
+| `protostream/core/impl/FullBufferReadTest` | in | adapted | ProtoStream codec |
+| `protostream/core/impl/GenericObjectTest` | in | adapted | ProtoStream codec |
+| `protostream/core/impl/SerializationContextImplTest` | in | adapted | ProtoStream codec |
 | `protostream/core/impl/SparseBitSetTest` | out | - | Java internals the port does not reproduce (component registry, executors, interceptor chain, utility classes) |
 | `protostream/core/impl/TagWriterImplTest` | in | adapted | ProtoStream codec |
-| `protostream/core/impl/TopLevelArrayTest` | in | not yet | ProtoStream codec |
-| `protostream/core/impl/UnknownFieldSetImplTest` | in | partial 1/2 | ProtoStream codec |
+| `protostream/core/impl/TopLevelArrayTest` | in | adapted | ProtoStream codec |
+| `protostream/core/impl/UnknownFieldSetImplTest` | in | adapted | ProtoStream codec |
 | `protostream/core/impl/parser/AnnotationParserTest` | out | - | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
 | `protostream/core/impl/parser/DescriptorsTest` | out | - | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
 | `protostream/core/impl/parser/ParserTest` | out | - | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
@@ -1356,7 +1356,7 @@ needs the sources: `git submodule update --init`.
 
 | Class | Scope | State | Reason |
 |---|---|---|---|
-| `protostream/integrationtests/integrationtests/compliance/ComplianceTest` | in | not yet | ProtoStream codec |
+| `protostream/integrationtests/integrationtests/compliance/ComplianceTest` | in | adapted | ProtoStream codec |
 | `protostream/integrationtests/integrationtests/compliance/handwritten/CustomValue` | out | - | shared base or helper of other classes, no test method of its own |
 | `protostream/integrationtests/integrationtests/compliance/handwritten/CustomValueMarshaller` | out | - | shared base or helper of other classes, no test method of its own |
 | `protostream/integrationtests/integrationtests/compliance/handwritten/MapsTest` | in | no test methods | ProtoStream codec |
@@ -1368,7 +1368,7 @@ needs the sources: `git submodule update --init`.
 | `protostream/integrationtests/integrationtests/processor/annotated_package/TestMessage` | out | - | shared base or helper of other classes, no test method of its own |
 | `protostream/integrationtests/integrationtests/processor/annotated_package/UsesTheGeneratedPackageInitializer` | out | - | shared base or helper of other classes, no test method of its own |
 | `protostream/integrationtests/integrationtests/processor/annotated_package/package-info` | out | - | shared base or helper of other classes, no test method of its own |
-| `protostream/integrationtests/integrationtests/processor/marshaller/GeneratedMarshallerTest` | in | not yet | ProtoStream codec |
+| `protostream/integrationtests/integrationtests/processor/marshaller/GeneratedMarshallerTest` | in | adapted | ProtoStream codec |
 | `protostream/integrationtests/integrationtests/processor/marshaller/model/FootballSchema` | out | - | shared base or helper of other classes, no test method of its own |
 | `protostream/integrationtests/integrationtests/processor/marshaller/model/FootballTeam` | out | - | shared base or helper of other classes, no test method of its own |
 | `protostream/integrationtests/integrationtests/processor/marshaller/model/MapOfLong` | out | - | shared base or helper of other classes, no test method of its own |
@@ -1478,6 +1478,23 @@ needs the sources: `git submodule update --init`.
 | `SerializationContextImplTest#testEnumConstantNameClashesWithOtherType1` | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
 | `SerializationContextImplTest#testEnumConstantNameClashesWithOtherType2` | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
 | `SerializationContextImplTest#testEnumConstantNameClashesWithOtherType3` | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
+| `MarshallingTest#testMarshallUserUsingInputStream` | reads from a java.io.InputStream; the port reads from a byte slice, and the byte-array method covers the same bytes |
+| `MarshallingTest#testMarshallAccountUsingInputStream` | reads from a java.io.InputStream; the port reads from a byte slice, and the byte-array method covers the same bytes |
+| `ProtobufUtilTest#testComputeMessageSize` | computes a size without writing; the port has no such call, a caller takes the length of the bytes |
+| `UnknownFieldSetImplTest#testSerializationRoundtrip` | Java serialization of the set, which no message carries: Keycloak marshals its values with ProtoStream |
+| `FullBufferReadTest#testFullArrayInputStreamMarshaller` | fullBufferInputStream(): a codec is handed its body as a byte slice |
+| `FullBufferReadTest#illegalStateExceptionOnMixingReadWithFullBuffer` | the misuse of fullBufferArray(), which TagReader does not have |
+| `SerializationContextImplTest#testRegisterImproperMarshaller1` | the marshaller registry checks a marshaller against its descriptor; the port has neither |
+| `SerializationContextImplTest#testRegisterImproperMarshaller2` | the marshaller registry checks a marshaller against its descriptor; the port has neither |
+| `SerializationContextImplTest#testDuplicateTypeIdInDifferentFiles` | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
+| `SerializationContextImplTest#testDuplicateTypeIdInSameFile` | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
+| `GeneratedMarshallerTest#testGenericMessage` | a check the annotation processor generates into a marshaller; codecs are written in Rust |
+| `GeneratedMarshallerTest#testRegisterTwice` | the schema and marshaller registry, which the port does not have |
+| `GeneratedMarshallerTest#proto3NoNullFields` | the defaults generated code puts in place of an absent field; a hand-written codec chooses them itself |
+| `GeneratedMarshallerTest#testMapOfStringToJson` | JSON transcoding |
+| `GeneratedMarshallerTest#testMapOfUUIDToJson` | JSON transcoding |
+| `GeneratedMarshallerTest#testMapOfMapOfUUIDToJson` | JSON transcoding |
+| `GeneratedMarshallerTest#testMapOfMapToJson` | JSON transcoding |
 
 ## Types not modelled, out of scope
 

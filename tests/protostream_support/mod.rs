@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 use infinispan::protostream::types::Uuid;
+use infinispan::protostream::wrapped::Value;
 use infinispan::protostream::{
     Error, Message, Result, TagReader, TagWriter, TypeRef, UnknownFieldSet,
 };
@@ -206,6 +207,7 @@ pub struct Address {
     pub street: String,
     pub post_code: String,
     pub number: i32,
+    pub commercial: bool,
 }
 
 impl Message for Address {
@@ -217,6 +219,7 @@ impl Message for Address {
         w.write_string(1, &self.street);
         w.write_string(2, &self.post_code);
         w.write_int32(3, self.number);
+        w.write_bool(4, self.commercial);
         Ok(())
     }
 
@@ -228,6 +231,7 @@ impl Message for Address {
                 0x0a => address.street = r.read_string()?.into_owned(),
                 0x12 => address.post_code = r.read_string()?.into_owned(),
                 0x18 => address.number = r.read_int32()?,
+                0x20 => address.commercial = r.read_bool()?,
                 tag => {
                     if !r.skip_field(tag)? {
                         break;
@@ -261,6 +265,7 @@ impl User {
                 street: "Old Street".into(),
                 post_code: "XYZ42".into(),
                 number: -12,
+                commercial: false,
             }],
             gender: MALE,
         }
@@ -268,8 +273,8 @@ impl User {
 }
 
 impl Message for User {
-    const TYPE: TypeRef<'static> =
-        TypeRef::Name(std::borrow::Cow::Borrowed("sample_bank_account.User"));
+    /// `@TypeId(100042)` in `sample_bank_account/bank.proto`.
+    const TYPE: TypeRef<'static> = TypeRef::Id(100_042);
 
     fn encode(&self, w: &mut TagWriter) -> Result<()> {
         w.write_int32(1, self.id);
@@ -304,5 +309,173 @@ impl Message for User {
             }
         }
         Ok(user)
+    }
+}
+
+/// One of the byte forms `vectors.Upstream` records for the inputs of ProtoStream's own tests.
+pub fn upstream(name: &str) -> Vec<u8> {
+    let row = rows("upstream").into_iter().find(|row| row[0] == name);
+    unhex(&row.unwrap_or_else(|| panic!("no vector {name}"))[1])
+}
+
+/// A message body wrapped under a type name.
+pub fn wrap(name: &str, body: Vec<u8>) -> Vec<u8> {
+    Value::Message {
+        ty: TypeRef::Name(name.into()),
+        body: body.into(),
+    }
+    .to_bytes()
+}
+
+/// The body of a wrapped message, which must be named `ty`.
+pub fn unwrap(bytes: &[u8], ty: TypeRef<'_>) -> Vec<u8> {
+    match Value::from_bytes(bytes).unwrap() {
+        Value::Message { ty: found, body } => {
+            assert_eq!(found, ty);
+            body.into_owned()
+        }
+        other => panic!("not a message: {other:?}"),
+    }
+}
+
+/// ProtoStream's `domain.Account.Currency.USD`, by number.
+pub const USD: i32 = 2;
+/// ProtoStream's `domain.Account.Currency.BRL`, by number.
+pub const BRL: i32 = 3;
+
+/// ProtoStream's `domain.Account.Limits`, as `LimitsMarshaller` writes it.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Limits {
+    pub max_daily: f64,
+    pub max_transaction: f64,
+    pub payees: Vec<String>,
+}
+
+impl Message for Limits {
+    const TYPE: TypeRef<'static> = TypeRef::Name(std::borrow::Cow::Borrowed(
+        "sample_bank_account.Account.Limits",
+    ));
+
+    fn encode(&self, w: &mut TagWriter) -> Result<()> {
+        w.write_double(1, self.max_daily);
+        w.write_double(2, self.max_transaction);
+        for payee in &self.payees {
+            w.write_string(3, payee);
+        }
+        Ok(())
+    }
+
+    fn decode(r: &mut TagReader<'_>) -> Result<Self> {
+        let mut limits = Limits::default();
+        loop {
+            match r.read_tag()? {
+                0 => break,
+                0x09 => limits.max_daily = r.read_double()?,
+                0x11 => limits.max_transaction = r.read_double()?,
+                0x1a => limits.payees.push(r.read_string()?.into_owned()),
+                tag => {
+                    if !r.skip_field(tag)? {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(limits)
+    }
+}
+
+/// ProtoStream's `domain.Account`, as `AccountMarshaller` writes it. The date is its epoch milliseconds.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Account {
+    pub id: i32,
+    pub description: String,
+    pub creation_date: u64,
+    pub limits: Option<Limits>,
+    pub hard_limits: Option<Limits>,
+    pub blurb: Vec<Vec<u8>>,
+    pub currencies: Vec<i32>,
+}
+
+impl Message for Account {
+    const TYPE: TypeRef<'static> =
+        TypeRef::Name(std::borrow::Cow::Borrowed("sample_bank_account.Account"));
+
+    fn encode(&self, w: &mut TagWriter) -> Result<()> {
+        w.write_int32(1, self.id);
+        w.write_string(2, &self.description);
+        w.write_fixed64(3, self.creation_date);
+        if let Some(limits) = &self.limits {
+            w.write_message(4, |w| limits.encode(w))?;
+        }
+        if let Some(limits) = &self.hard_limits {
+            w.write_message(5, |w| limits.encode(w))?;
+        }
+        for blurb in &self.blurb {
+            w.write_bytes(6, blurb);
+        }
+        for &currency in &self.currencies {
+            w.write_enum(7, currency);
+        }
+        Ok(())
+    }
+
+    fn decode(r: &mut TagReader<'_>) -> Result<Self> {
+        let mut account = Account::default();
+        loop {
+            match r.read_tag()? {
+                0 => break,
+                0x08 => account.id = r.read_int32()?,
+                0x12 => account.description = r.read_string()?.into_owned(),
+                0x19 => account.creation_date = r.read_fixed64()?,
+                0x22 => account.limits = Some(r.read_message(Limits::decode)?),
+                0x2a => account.hard_limits = Some(r.read_message(Limits::decode)?),
+                0x32 => account.blurb.push(r.read_bytes()?.to_vec()),
+                0x38 => account.currencies.push(r.read_enum()?),
+                tag => {
+                    if !r.skip_field(tag)? {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(account)
+    }
+}
+
+/// The class `X` of `FullBufferReadTest` and `SerializationContextImplTest`, in either of their schemas.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct X {
+    pub f1: Option<i32>,
+    pub f2: Option<i64>,
+}
+
+impl Message for X {
+    const TYPE: TypeRef<'static> = TypeRef::Name(std::borrow::Cow::Borrowed("test.X"));
+
+    fn encode(&self, w: &mut TagWriter) -> Result<()> {
+        if let Some(v) = self.f1 {
+            w.write_int32(1, v);
+        }
+        if let Some(v) = self.f2 {
+            w.write_int64(2, v);
+        }
+        Ok(())
+    }
+
+    fn decode(r: &mut TagReader<'_>) -> Result<Self> {
+        let mut x = X::default();
+        loop {
+            match r.read_tag()? {
+                0 => break,
+                0x08 => x.f1 = Some(r.read_int32()?),
+                0x10 => x.f2 = Some(r.read_int64()?),
+                tag => {
+                    if !r.skip_field(tag)? {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(x)
     }
 }
