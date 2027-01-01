@@ -35,6 +35,9 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
 
 ### Bug fixes
 
+- A removed entry came back on a member that was receiving state when it was removed (a remove, a conditional remove,
+  a compute that removes or an expiration), and a compute there ran on nothing instead of the value the others hold.
+  A removal retried after a topology change now reaches every owner, [unlike in Java](docs/behaviour-15.md#where-the-port-differs-from-java).
 - A command, state chunk or cache value that carries a `PrivateMetadata` is read and written; before, it was refused.
 - An exception response with a cause or suppressed exceptions, or of any exception class of
   `ThrowableExternalizer` but a write skew, is read and written; before, it was refused as malformed.
