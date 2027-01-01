@@ -271,7 +271,7 @@ pub enum ResponseValue {
     /// A cache value (`null`-free): a primitive other than `Boolean`, or a user object. Cache
     /// commands answer with these (`SuccessfulResponse.create(returnValue)`).
     Object(crate::commands::object::CacheObject),
-    /// `ClusteredGetCommand`'s answer: an `InternalCacheValue` (`ImmortalCacheValue`/`MortalCacheValue`).
+    /// `ClusteredGetCommand`'s answer: an `InternalCacheValue`.
     InternalCacheValue(crate::commands::object::InternalCacheValue),
 }
 
@@ -621,7 +621,7 @@ impl ObjectInput<'_> {
                 let name = self.r.read_utf()?;
                 Ok(Some(ResponseValue::RebalancingStatus(super::cluster_cache_status::RebalancingStatus::from_name(&name)?)))
             }
-            crate::commands::object::ID_IMMORTAL_VALUE | crate::commands::object::ID_MORTAL_VALUE => {
+            crate::commands::object::ID_IMMORTAL_VALUE..=crate::commands::object::ID_TRANSIENT_MORTAL_VALUE => {
                 Ok(Some(ResponseValue::InternalCacheValue(self.read_internal_cache_value()?)))
             }
             ID_CACHE_STATUS_RESPONSE => Ok(Some(ResponseValue::CacheStatus(self.read_cache_status_response()?))),
