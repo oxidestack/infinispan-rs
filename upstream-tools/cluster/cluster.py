@@ -14,6 +14,7 @@ After a member is killed it prints how long it took until every survivor had ins
 
 Every member answers one line per command (ClusterMember.java and examples/cluster_node.rs):
   put|compute <key> <value>, remove <key>  -> OK <previous or new value|null>
+  alien <key>  -> OK refused <type id>, for a value of a type another member's schema lacks
   get <key> -> VALUE <value|null>          fill <prefix> <n> -> OK          check <prefix> <n> -> BAD <count>
   size -> SIZE <local entries>             topology -> TOPOLOGY <id> <phase> <members> <owners hash>
   view -> VIEW <members of the cluster view>
@@ -212,6 +213,14 @@ class Cluster:
                         reader.expect(f"get {key}", f"VALUE {held or 'null'}")
                     self.single[key] = held
 
+    def schema(self):
+        """The application's schema, a Java SerializationContextInitializer on the Java members and a Schema on the
+        Rust one: a message each member writes is read on every member, a registered bi-function runs from each, and a
+        value of a type a receiver lacks is refused there, its sender told which."""
+        for name, type_id in (("java1", 100004), ("rs", 100009), ("java2", 100004)):
+            self.members[name].expect(f"alien alien-{name}", f"OK refused {type_id}")
+        self.step("messages and a bi-function of the application's schema cross every member, unknown types do not")
+
     def step(self, what):
         topology = self.verify()
         self.exchange()
@@ -228,6 +237,7 @@ def scenario(cluster):
     cluster.step("the Rust member joined a Java coordinator")
     cluster.start("java2")
     cluster.step("a Java member joined")
+    cluster.schema()
     cluster.leave("java2")
     cluster.step("a Java member left")
     cluster.start("java2")

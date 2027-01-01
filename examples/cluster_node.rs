@@ -153,6 +153,28 @@ async fn answer(node: &ClusterNode, cache: &Cache, p: &[&str]) -> Result<String,
             let f = UserValue::of(&Append(suffix.into()))?;
             format!("OK {}", name(cache.compute(&key(k), f).await?))
         }
+        ["alien", prefix] => {
+            // a type id no member has registered, under a key a Java member is the primary of, so it arrives there
+            let alien = infinispan::protostream::wrapped::Value::Message { ty: TypeRef::Id(100009), body: Vec::new().into() };
+            let t = node.node.ltm.cache_topology(cache.name()).ok_or("no topology")?;
+            let ch = t.current_ch.as_ref().ok_or("no consistent hash")?.as_replicated();
+            let me = node.transport.address();
+            let mut remote = None;
+            for i in 0..1000 {
+                let k = CacheObject::string(&format!("{prefix}-{i}"));
+                if ch.locate_owners_for_segment(cache.engine().segment_of(&k)? as usize).first() != Some(&me) {
+                    remote = Some(k);
+                    break;
+                }
+            }
+            match cache.put(&remote.ok_or("no key of another primary")?, &CacheObject::User(UserValue::new(alien.to_bytes()))).await {
+                Ok(_) => "OK accepted".into(),
+                Err(e) => match e.to_string().split_once("Unknown type id : ") {
+                    Some((_, id)) => format!("OK refused {}", id.chars().take_while(char::is_ascii_digit).collect::<String>()),
+                    None => format!("ERROR {e}"),
+                },
+            }
+        }
         ["get", k] => format!("VALUE {}", name(local(k))),
         ["fill", prefix, n] => {
             for i in 0..n.parse::<usize>()? {
