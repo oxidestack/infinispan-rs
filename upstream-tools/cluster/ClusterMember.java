@@ -1,0 +1,89 @@
+package gen;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+
+import org.infinispan.Cache;
+import org.infinispan.configuration.cache.CacheMode;
+import org.infinispan.configuration.cache.ConfigurationBuilder;
+import org.infinispan.configuration.global.GlobalConfigurationBuilder;
+import org.infinispan.context.Flag;
+import org.infinispan.factories.GlobalComponentRegistry;
+import org.infinispan.manager.DefaultCacheManager;
+import org.infinispan.topology.CacheTopology;
+
+/**
+ * One Infinispan 15.0.19.Final member of the mixed cluster: {@code ClusterMember <stack file> <cluster> <name>},
+ * a REPL_SYNC cache "repl" with the schema of {@link AppTypes} and the ProtoStream user marshaller. It prints
+ * {@code JOINED} once the cache is started and then answers one line per command on stdin (cluster.py names them).
+ * The Rust member, examples/cluster_node.rs, speaks the same lines.
+ */
+public class ClusterMember {
+    static final String CACHE = "repl";
+
+    public static void main(String[] args) throws Exception {
+        GlobalConfigurationBuilder g = GlobalConfigurationBuilder.defaultClusteredBuilder();
+        g.transport().clusterName(args[1]).nodeName(args[2]).addProperty("configurationFile", args[0]);
+        g.serialization().addContextInitializer(new AppSchemaImpl());
+        DefaultCacheManager cm = new DefaultCacheManager(g.build());
+        ConfigurationBuilder c = new ConfigurationBuilder();
+        c.clustering().cacheMode(CacheMode.REPL_SYNC).remoteTimeout(30000).stateTransfer().timeout(60000);
+        cm.defineConfiguration(CACHE, c.build());
+        Cache<Object, AppTypes.Item> cache = cm.getCache(CACHE);
+        say("JOINED");
+
+        // Reads of this member's own copy: what state transfer and replication left here, with no remote get.
+        Cache<Object, AppTypes.Item> local = cache.getAdvancedCache().withFlags(Flag.CACHE_MODE_LOCAL);
+        BufferedReader in = new BufferedReader(new InputStreamReader(System.in));
+        for (String line; (line = in.readLine()) != null; ) {
+            String[] p = line.split(" ");
+            try {
+                switch (p[0]) {
+                    case "put" -> say("OK " + name(cache.put(key(p[1]), new AppTypes.Item(p[2], 1))));
+                    case "remove" -> say("OK " + name(cache.remove(key(p[1]))));
+                    case "compute" -> say("OK " + name(cache.compute(key(p[1]), new AppTypes.Append(p[2]))));
+                    case "get" -> say("VALUE " + name(local.get(key(p[1]))));
+                    case "fill" -> {
+                        for (int i = 0; i < Integer.parseInt(p[2]); i++) cache.put(key(p[1] + i), new AppTypes.Item("v" + i, 1));
+                        say("OK");
+                    }
+                    case "check" -> {
+                        int n = Integer.parseInt(p[2]), bad = 0;
+                        for (int i = 0; i < n; i++) if (!("v" + i).equals(name(local.get(key(p[1] + i))))) bad++;
+                        say("BAD " + bad);
+                    }
+                    case "size" -> say("SIZE " + cache.getAdvancedCache().getDataContainer().size());
+                    case "view" -> say("VIEW " + cm.getMembers().size());
+                    case "topology" -> {
+                        CacheTopology t = GlobalComponentRegistry.of(cm).getLocalTopologyManager().getCacheTopology(CACHE);
+                        say("TOPOLOGY " + t.getTopologyId() + " " + t.getPhase() + " " + t.getMembers().size() + " "
+                                + t.getCurrentCH().getRoutingTableAsString().hashCode());
+                    }
+                    case "leave" -> {
+                        cm.stop();
+                        say("LEFT");
+                        System.exit(0);
+                    }
+                    default -> say("ERROR unknown command " + p[0]);
+                }
+            } catch (Exception e) {
+                say("ERROR " + e);
+                e.printStackTrace();
+            }
+        }
+    }
+
+    /** A key written as {@code @id} is the registered message Key, any other a string. */
+    static Object key(String k) {
+        return k.startsWith("@") ? new AppTypes.Key(k.substring(1)) : k;
+    }
+
+    static String name(AppTypes.Item item) {
+        return item == null ? "null" : item.name;
+    }
+
+    static void say(String line) {
+        System.out.println(line);
+        System.out.flush();
+    }
+}

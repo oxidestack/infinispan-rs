@@ -1,7 +1,7 @@
 PY ?= python3
 HOOKS_DIR ?= $(shell git rev-parse --git-path hooks)
 
-.PHONY: test lint doc msrv deny public-check commits-check release-notes release-check publish-dry-run tools-test tally hooks site site-versions
+.PHONY: test lint doc msrv deny public-check commits-check release-notes release-check publish-dry-run tools-test cluster tally hooks site site-versions
 
 test: ## unit and integration tests
 	cargo test
@@ -64,6 +64,9 @@ publish-dry-run: ## cargo publish --dry-run of what a tag publishes; nothing is 
 # passed. It needs upstream/ and upstream-protostream/ (git submodule update --init).
 tally: ## cargo test, tallied per upstream test class; fails on a test tests/upstream_map.tsv does not name
 	$(PY) tools/tally/tally.py
+
+cluster: ## this port and two Java members in one cluster, in Docker (upstream-tools/cluster/cluster.py)
+	$(PY) upstream-tools/cluster/cluster.py
 
 tools-test: ## the tests of tools/
 	$(PY) -m unittest discover -s tools/public
