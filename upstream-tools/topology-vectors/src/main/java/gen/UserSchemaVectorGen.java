@@ -2,16 +2,23 @@ package gen;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintWriter;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.infinispan.Cache;
 import org.infinispan.commands.VisitableCommand;
 import org.infinispan.commands.remote.SingleRpcCommand;
+import org.infinispan.commands.statetransfer.StateResponseCommand;
 import org.infinispan.commands.write.*;
 import org.infinispan.commons.hash.MurmurHash3;
 import org.infinispan.commons.marshall.StreamingMarshaller;
 import org.infinispan.commons.marshall.WrappedByteArray;
 import org.infinispan.configuration.cache.ConfigurationBuilder;
 import org.infinispan.configuration.global.GlobalConfigurationBuilder;
+import org.infinispan.container.entries.ImmortalCacheEntry;
+import org.infinispan.container.entries.InternalCacheEntry;
+import org.infinispan.container.versioning.IncrementableEntryVersion;
 import org.infinispan.container.versioning.NumericVersion;
 import org.infinispan.container.versioning.SimpleClusteredVersion;
 import org.infinispan.context.InvocationContext;
@@ -31,6 +38,8 @@ import org.infinispan.protostream.ImmutableSerializationContext;
 import org.infinispan.protostream.ProtobufUtil;
 import org.infinispan.protostream.TagWriter;
 import org.infinispan.protostream.impl.TagWriterImpl;
+import org.infinispan.remoting.responses.ExceptionResponse;
+import org.infinispan.statetransfer.StateChunk;
 import org.infinispan.util.ByteString;
 
 /**
@@ -38,7 +47,8 @@ import org.infinispan.util.ByteString;
  * schema of {@link AppTypes}: `object:` lines are the real GlobalMarshaller's bytes of an application object, command
  * lines the `SingleRpcCommand` of what the real cache API built, `result:` the value the function left behind,
  * `persistence:` a `persistence.core.proto` type as the persistence context wraps it, `segment:` a key's segment of
- * 256, and `error:` the message of the exception an unregistered type id raises.
+ * 256, `error:` the message of the exception an unregistered type id raises, `private:` commands, state and a value that
+ * carry a PrivateMetadata, and `refused-*` a request's value a node without the schema cannot read and its answer.
  */
 public class UserSchemaVectorGen {
    static GlobalMarshaller marshaller;
@@ -56,7 +66,11 @@ public class UserSchemaVectorGen {
       out.println(name + "\t" + hex(marshaller.objectToByteBuffer(o)));
    }
 
+   /** What the next captured command carries as its PrivateMetadata; null for none. */
+   static PrivateMetadata attached;
+
    static void emit(VisitableCommand c) throws Throwable {
+      if (attached != null) ((DataWriteCommand) c).setInternalMetadata(attached);
       ((org.infinispan.commands.TopologyAffectedCommand) c).setTopologyId(7);
       java.lang.reflect.Field f = AbstractDataWriteCommand.class.getDeclaredField("commandInvocationId");
       f.setAccessible(true);
@@ -67,6 +81,8 @@ public class UserSchemaVectorGen {
    static class Capture extends DDAsyncInterceptor {
       @Override public Object visitPutKeyValueCommand(InvocationContext ctx, PutKeyValueCommand c) throws Throwable { emit(c); return invokeNext(ctx, c); }
       @Override public Object visitComputeCommand(InvocationContext ctx, ComputeCommand c) throws Throwable { emit(c); return invokeNext(ctx, c); }
+      @Override public Object visitReplaceCommand(InvocationContext ctx, ReplaceCommand c) throws Throwable { if (attached != null) emit(c); return invokeNext(ctx, c); }
+      @Override public Object visitRemoveCommand(InvocationContext ctx, RemoveCommand c) throws Throwable { if (attached != null) emit(c); return invokeNext(ctx, c); }
    }
 
    static <T> void persistence(ImmutableSerializationContext ctx, String name, T o) throws Exception {
@@ -87,6 +103,41 @@ public class UserSchemaVectorGen {
       } catch (Exception e) {
          out.println("error:" + name + "\t" + e.getMessage());
       }
+   }
+
+   /**
+    * What a node without the application's schema answers to the sender of {@code request}:
+    * {@code JGroupsTransport.processRequest} catches what unmarshalling throws and sends it in an ExceptionResponse.
+    */
+   static void refused(String name, byte[] request, StreamingMarshaller without) throws Exception {
+      out.println("refused-request:" + name + "\t" + hex(request));
+      try {
+         without.objectFromByteBuffer(request);
+         throw new AssertionError("no error");
+      } catch (Exception e) {
+         out.println("refused-response:" + name + "\t" + hex(marshaller.objectToByteBuffer(new ExceptionResponse(e))));
+      }
+   }
+
+   /** The user-object bytes of a WrappedMessage of the type name app.Missing, which no schema has. */
+   static byte[] unknownName(ImmutableSerializationContext ctx) throws Exception {
+      ByteArrayOutputStream b = new ByteArrayOutputStream();
+      TagWriter w = TagWriterImpl.newInstance(ctx, b);
+      w.writeString(16, "app.Missing");
+      w.writeBytes(17, new byte[0]);
+      w.flush();
+      // MarshallableUserObject (type id 2) around it, as the GlobalMarshaller writes any user object
+      ByteArrayOutputStream inner = new ByteArrayOutputStream();
+      TagWriter i = TagWriterImpl.newInstance(ctx, inner);
+      i.writeBytes(1, b.toByteArray());
+      i.flush();
+      ByteArrayOutputStream outer = new ByteArrayOutputStream();
+      TagWriter o = TagWriterImpl.newInstance(ctx, outer);
+      o.writeUInt32(19, 2);
+      o.writeBytes(17, inner.toByteArray());
+      o.flush();
+      byte[] wrapped = outer.toByteArray();
+      return ByteBuffer.allocate(5 + wrapped.length).put((byte) 5).putInt(wrapped.length).put(wrapped).array();
    }
 
    public static void main(String[] args) throws Throwable {
@@ -150,6 +201,33 @@ public class UserSchemaVectorGen {
          unknown(p, "persistence", null);
          unknown(registry.getUserCtx(), "user", null);
          unknown(registry.getUserCtx(), "user-name", "app.Missing");
+         for (Object[] v : new Object[][] {{"numeric", new NumericVersion(5)}, {"clustered", new SimpleClusteredVersion(3, 9)}}) {
+            String kind = (String) v[0];
+            attached = new PrivateMetadata.Builder().entryVersion((IncrementableEntryVersion) v[1]).build();
+            label = "private:put-" + kind;
+            cache.put("p1", item);
+            label = "private:compute-" + kind;
+            cache.compute("p1", new AppTypes.Append("-pie"));
+            label = "private:replace-" + kind;
+            cache.replace("p1", item);
+            label = "private:remove-" + kind;
+            cache.remove("p1");
+            ImmortalCacheEntry entry = new ImmortalCacheEntry("p1", item);
+            entry.setInternalMetadata(attached);
+            List<InternalCacheEntry<?, ?>> entries = new ArrayList<>();
+            entries.add(entry);
+            List<StateChunk> chunks = new ArrayList<>();
+            chunks.add(new StateChunk(11, entries, true));
+            object("private:state-" + kind, new StateResponseCommand(CACHE, 7, chunks, true));
+            object("private:value-" + kind, entry.toInternalCacheValue());
+            attached = null;
+         }
+
+         DefaultCacheManager bare = new DefaultCacheManager(new GlobalConfigurationBuilder().nonClusteredDefault().build());
+         StreamingMarshaller without = GlobalComponentRegistry.of(bare).getComponent(StreamingMarshaller.class, KnownComponentNames.INTERNAL_MARSHALLER);
+         refused("value-by-id", marshaller.objectToByteBuffer(item), without);
+         refused("value-by-name", unknownName(registry.getUserCtx()), without);
+         bare.stop();
          cm.stop();
       }
    }

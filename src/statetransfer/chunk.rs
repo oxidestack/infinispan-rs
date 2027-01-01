@@ -9,11 +9,12 @@
 //! (`container/entries/*CacheEntry.java`, ids 7-10 and 38-41) are checked against
 //! `tests/vectors/state_transfer.hex`.
 
+use crate::protostream::persistence::PrivateMetadata;
 use crate::commands::metadata::Metadata;
 use crate::commands::object::CacheObject;
 use crate::marshall::error::{Error, Result};
 use crate::marshall::marshall_util::{marshall_size, unmarshall_size};
-use crate::topology::wire::{ID_COLLECTIONS, ID_NULL, ObjectInput, ObjectOutput};
+use crate::topology::wire::{ID_COLLECTIONS, ObjectInput, ObjectOutput};
 
 /// The externalizer id of `StateChunk`.
 pub const ID_STATE_CHUNK: u8 = 48;
@@ -31,7 +32,7 @@ const EMPTY_LIST: u8 = 3;
 
 /// An `InternalCacheEntry` of a REPL_SYNC cache. `metadata` is `Some` only for a "stored metadata"
 /// entry (`InternalEntryFactoryImpl.isStoreMetadata`: it carries a version); `lifespan`/`max_idle`
-/// are `-1` when absent. `PrivateMetadata` is always `null`.
+/// are `-1` when absent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InternalCacheEntry {
     /// The key.
@@ -48,12 +49,14 @@ pub struct InternalCacheEntry {
     pub lifespan: i64,
     /// The max idle time in milliseconds; `-1` for none.
     pub max_idle: i64,
+    /// The entry's version, when it has one. It is read and written, not kept by the data container.
+    pub internal_metadata: Option<PrivateMetadata>,
 }
 
 impl InternalCacheEntry {
     /// An `ImmortalCacheEntry`: no expiration, no metadata.
     pub fn immortal(key: CacheObject, value: CacheObject) -> Self {
-        Self { key, value, metadata: None, created: -1, last_used: -1, lifespan: -1, max_idle: -1 }
+        Self { key, value, metadata: None, created: -1, last_used: -1, lifespan: -1, max_idle: -1, internal_metadata: None }
     }
 }
 
@@ -75,7 +78,7 @@ impl ObjectOutput {
         self.write_internal_header(id);
         self.write_cache_object(&e.key);
         self.write_cache_object(&e.value);
-        self.write_null(); // PrivateMetadata
+        self.write_private_metadata(e.internal_metadata.as_ref());
         if e.metadata.is_some() {
             self.write_metadata(e.metadata.as_ref());
             if mortal {
@@ -133,10 +136,9 @@ impl ObjectInput<'_> {
         let id = self.r.read_unsigned_byte()?;
         let key = self.read_cache_object()?;
         let value = self.read_cache_object()?;
-        if self.r.read_unsigned_byte()? != ID_NULL {
-            return Err(Error::Malformed("PrivateMetadata is not modelled".into()));
-        }
+        let internal_metadata = self.read_private_metadata()?;
         let mut e = InternalCacheEntry::immortal(key, value);
+        e.internal_metadata = internal_metadata;
         let stored = (ID_METADATA_IMMORTAL_ENTRY..=ID_METADATA_TRANSIENT_MORTAL_ENTRY).contains(&id);
         if stored {
             e.metadata = self.read_metadata()?;

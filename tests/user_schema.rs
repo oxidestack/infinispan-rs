@@ -398,3 +398,40 @@ async fn compute_ships_the_function_to_every_owner_and_message_keys_have_a_segme
     let refused = cluster.cache(0, CACHE).compute(&key, unregistered).await.unwrap_err();
     assert_eq!(refused.to_string(), "No marshaller registered for Protobuf type app.Upper");
 }
+
+#[test]
+fn private_metadata_of_commands_state_and_values_is_read_and_written_as_java_writes_it() {
+    for kind in ["numeric", "clustered"] {
+        for command in ["put", "compute", "replace", "remove", "state"] {
+            let bytes = vector(&format!("private:{command}-{kind}"));
+            let decoded = CacheRpcCommand::from_bytes(&bytes).unwrap_or_else(|e| panic!("{command}-{kind}: {e}"));
+            assert_eq!(hex(&decoded.to_bytes()), hex(&bytes), "{command}-{kind}");
+        }
+        let bytes = vector(&format!("private:value-{kind}"));
+        let mut out = ObjectOutput::new();
+        out.write_internal_cache_value(&ObjectInput::new(&bytes).read_internal_cache_value().unwrap());
+        assert_eq!(hex(&out.into_bytes()), hex(&bytes), "value-{kind}");
+    }
+}
+
+/// A node refuses a request whose value its schema cannot read before it runs the command, with the exception
+/// Java's `processRequest` answers with.
+#[tokio::test]
+async fn a_request_with_an_unregistered_value_is_answered_as_java_answers_it() {
+    // one schema that lacks the id of the value, one that lacks the name
+    let mut without_item = Schema::default();
+    without_item.function::<Upper>().unwrap();
+    for (name, schema) in [("value-by-id", without_item), ("value-by-name", schema())] {
+        let schema = Arc::new(schema);
+        let cluster = ReplCluster::start_with(1, &[CACHE], |cfg| cfg.with_schema(Arc::clone(&schema))).await;
+        let engine = cluster.cache(0, CACHE).engine().clone();
+        let value = ObjectInput::new(&vector(&format!("refused-request:{name}"))).read_cache_object().unwrap();
+        let mut put = CacheRpcCommand::from_bytes(&vector("put:item")).unwrap();
+        let CacheRpcPayload::Single(WriteCommand::Put(command)) = &mut put.payload else { panic!("not a put") };
+        command.value = value;
+        command.topology_id = engine.topology_id().unwrap();
+        let answer = engine.handle_rpc(&put.to_bytes()).await.unwrap().expect("an answer");
+        assert_eq!(hex(&answer), hex(&vector(&format!("refused-response:{name}"))), "{name}");
+        assert_eq!(cluster.cache(0, CACHE).engine().local_get(&CacheObject::string("k1")), None, "{name}");
+    }
+}

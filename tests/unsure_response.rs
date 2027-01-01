@@ -61,7 +61,7 @@ async fn a_clustered_get_of_a_segment_not_read_here_is_answered_unsure() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_read_asks_again_after_an_unsure_answer() {
-    let value = InternalCacheValue { value: CacheObject::string("v"), mortal: None, transient: None, metadata: None };
+    let value = InternalCacheValue { internal_metadata: None, value: CacheObject::string("v"), mortal: None, transient: None, metadata: None };
     let found = Response::Successful(Some(Box::new(ResponseValue::InternalCacheValue(value))));
     let engine = not_an_owner(vec![Ok(Some(Response::Unsure)), Err(RemoteError::Suspect("left".into())), Ok(Some(found))]);
     assert_eq!(engine.get(&CacheObject::string("k")).await.unwrap(), Some(CacheObject::string("v")));

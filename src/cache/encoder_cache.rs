@@ -104,7 +104,7 @@ impl Cache {
     /// `put` with the expiration and version in `metadata`.
     pub async fn put_with_metadata(&self, key: &CacheObject, value: &CacheObject, metadata: Metadata) -> Result<Option<CacheObject>, CacheError> {
         let o = self
-            .run(WriteCommand::Put(PutKeyValue {
+            .run(WriteCommand::Put(PutKeyValue { internal_metadata: None,
                 key: key.clone(),
                 value: value.clone(),
                 segment: self.engine.segment_of(key)?,
@@ -123,7 +123,7 @@ impl Cache {
     /// `putIfAbsent`: the existing value, or `None` when the value was stored.
     pub async fn put_if_absent(&self, key: &CacheObject, value: &CacheObject) -> Result<Option<CacheObject>, CacheError> {
         let o = self
-            .run(WriteCommand::Put(PutKeyValue {
+            .run(WriteCommand::Put(PutKeyValue { internal_metadata: None,
                 key: key.clone(),
                 value: value.clone(),
                 segment: self.engine.segment_of(key)?,
@@ -142,7 +142,7 @@ impl Cache {
     /// `compute(key, function)`: the new value (`None` when the function removed or never created it).
     pub async fn compute(&self, key: &CacheObject, function: impl Into<ShippedFunction>) -> Result<Option<CacheObject>, CacheError> {
         let o = self
-            .run(WriteCommand::Compute(Compute {
+            .run(WriteCommand::Compute(Compute { internal_metadata: None,
                 key: key.clone(),
                 compute_if_present: false,
                 function: BiFunctionMapper::for_default_cache(function),
@@ -169,7 +169,7 @@ impl Cache {
     }
 
     async fn replace_command(&self, key: &CacheObject, old: CacheObject, new: &CacheObject, matcher: ValueMatcher) -> Result<Outcome, CacheError> {
-        self.run(WriteCommand::Replace(Replace {
+        self.run(WriteCommand::Replace(Replace { internal_metadata: None,
             key: key.clone(),
             old_value: old,
             new_value: new.clone(),
@@ -197,7 +197,7 @@ impl Cache {
     }
 
     async fn remove_command(&self, key: &CacheObject, value: CacheObject, matcher: ValueMatcher) -> Result<Outcome, CacheError> {
-        self.run(WriteCommand::Remove(Remove {
+        self.run(WriteCommand::Remove(Remove { internal_metadata: None,
             key: key.clone(),
             value,
             return_entry: false,

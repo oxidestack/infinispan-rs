@@ -932,6 +932,13 @@ impl CacheEngine {
     /// As [`CacheEngine::handle_rpc`], knowing the node the request came from (state transfer needs it).
     pub async fn handle_rpc_from(self: &Arc<Self>, origin: Option<&Address>, request: &[u8]) -> Result<Option<Vec<u8>>, CacheError> {
         let command = CacheRpcCommand::from_bytes(request).map_err(|e| CacheError::Remote(e.to_string()))?;
+        // Java reads the user objects as it unmarshals the request, and `JGroupsTransport.processRequest` answers
+        // with the exception that raises
+        if let Some(e) = command.user_values().into_iter().find_map(|v| self.cfg.schema.check(v).err()) {
+            log::error!("ISPN000474: Error processing request from {origin:?}: {e}");
+            let exception = ExceptionKind::Generic("java.lang.IllegalArgumentException".into());
+            return Ok(Some(Self::response_bytes(&Response::exception(exception, Some(e.to_string())))));
+        }
         // PerCacheInboundInvocationHandler / DefaultTopologyRunnable.beforeInvoke: a command sent under a topology this
         // node has not installed yet waits for it, and one sent before this node was a member is ignored
         let topology_id = match &command.payload {
@@ -1031,7 +1038,7 @@ impl CacheEngine {
         // read through the interceptor chain: `EntryFactoryImpl.getFromContainer` peeks (no eviction access)
         let value = self.container.peek(&g.key).map(|e| {
             let e = e.to_internal();
-            Box::new(ResponseValue::InternalCacheValue(InternalCacheValue {
+            Box::new(ResponseValue::InternalCacheValue(InternalCacheValue { internal_metadata: None,
                 mortal: (e.lifespan >= 0).then_some((e.created, e.lifespan)),
                 transient: (e.max_idle >= 0).then_some((e.last_used, e.max_idle)),
                 metadata: e.metadata,
@@ -1139,7 +1146,7 @@ impl CacheEngine {
             self.expiring.lock().unwrap().remove(&kb);
             return;
         };
-        let cmd = WriteCommand::RemoveExpired(RemoveExpired {
+        let cmd = WriteCommand::RemoveExpired(RemoveExpired { internal_metadata: None,
             key: e.key.clone(),
             value: e.value.clone(),
             lifespan: Some(lifespan),

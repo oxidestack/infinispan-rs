@@ -110,6 +110,15 @@ fn unknown(ty: &TypeRef<'_>) -> Error {
     })
 }
 
+/// The types every user `SerializationContext` has: ProtoStream's common Java types and `NullValue`.
+fn built_in(ty: &TypeRef<'_>) -> bool {
+    match ty {
+        // `NullValue`, `UUID`, `BitSet`
+        TypeRef::Id(id) => matches!(id, 128 | 1005 | 1013),
+        TypeRef::Name(name) => name.starts_with("org.infinispan.protostream.commons."),
+    }
+}
+
 /// The type and body of the message `value` holds.
 fn open(value: &[u8]) -> Result<(TypeRef<'_>, std::borrow::Cow<'_, [u8]>)> {
     match Value::from_bytes(value).map_err(invalid)? {
@@ -204,6 +213,24 @@ impl Schema {
     /// A shipped [`Consumer`].
     pub fn consumer<C: Message + Consumer + 'static>(&mut self) -> Result<()> {
         self.add::<C>(Registration { consumer: Some(|body| Ok(Box::new(body_of::<C>(body)?))), ..Registration::default() })
+    }
+
+    /// Refuses a user object this node cannot read, as Java does when the request that carries it arrives: its
+    /// message and enum types, those of a container's elements included, must be registered or ProtoStream's own.
+    /// An empty schema refuses nothing: the cache then carries user objects as bytes, whatever wrote them.
+    pub fn check(&self, value: &UserValue) -> Result<()> {
+        if self.types.is_empty() {
+            return Ok(());
+        }
+        self.check_wrapped(&Value::from_bytes(value.bytes()).map_err(invalid)?)
+    }
+
+    fn check_wrapped(&self, value: &Value<'_>) -> Result<()> {
+        match value {
+            Value::Message { ty, .. } | Value::Enum { ty, .. } if !built_in(ty) && !self.types.contains_key(ty) => Err(unknown(ty)),
+            Value::Container(c) => c.elements.iter().try_for_each(|e| self.check_wrapped(e)),
+            _ => Ok(()),
+        }
     }
 
     /// The registration of the message `value` holds, with its body.

@@ -58,6 +58,7 @@ fn lifespan_expiration_matches_java() {
 
     // built from scratch, as the engine does
     let mine = WriteCommand::RemoveExpired(RemoveExpired {
+        internal_metadata: None,
         key: s("k1"),
         value: s("v1"),
         lifespan: Some(10_000),

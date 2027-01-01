@@ -47,7 +47,7 @@ impl StoredEntry {
     /// metadata only when it carries a version.
     pub fn to_internal(&self) -> InternalCacheEntry {
         let m = self.metadata;
-        InternalCacheEntry {
+        InternalCacheEntry { internal_metadata: None,
             key: self.key.clone(),
             value: self.value.clone(),
             metadata: m.filter(|m| m.version.is_some()),
