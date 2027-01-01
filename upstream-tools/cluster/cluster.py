@@ -27,6 +27,7 @@ Every member answers one line per command (ClusterMember.java and examples/clust
   pool <threads> <queue> (Rust), its blocking executor's bounds  -> OK
   where <ClusterExecutionPolicy>  -> OK <the names of the members it selects, sorted, joined with ;>
   get <key> -> VALUE <value|null>          fill <prefix> <n> -> OK          check <prefix> <n> -> BAD <count>
+  fillall <prefix> <n> -> OK (one putAll)  refill <prefix> <n> -> OK <previous values that were right> (getAndPutAll)
   read <key>, checkr <prefix> <n>: get and check through the cache, from an owner when this member is none
   owners <key> -> OWNERS <primary> <backup>... (Java members only)
   size -> SIZE <local entries>             topology -> TOPOLOGY <id> <phase> <members> <owners hash>
@@ -243,14 +244,15 @@ class Cluster:
         return {name: int(member.ask("size").split(" ")[1]) for name, member in self.members.items()}
 
     def leave_with_the_only_copies(self, name):
-        """One owner: the survivors keep their own entries and the leaver's are gone."""
+        """One owner: the survivors keep the entries they held and the leaver's are gone."""
         held = self.sizes()
         if not held[name]:
             raise Failure(f"{name} holds nothing to take with it: {held}")
         self.leave(name)
         topology = self.stable()
         after = self.sizes()
-        if sum(after.values()) != self.entries() - held[name] or any(after[m] < held[m] for m in after):
+        # the survivors may move segments between themselves, with their entries: only the total is fixed
+        if sum(after.values()) != self.entries() - held[name]:
             raise Failure(f"{name} left with {held[name]} of {self.entries()} entries: {held} became {after}")
         for member in self.members.values():
             missing = 0
@@ -307,6 +309,16 @@ class Cluster:
                             reader.expect(f"{read} {key}", f"VALUE {held or 'null'}")
                         self.single[key] = held
 
+    def batches(self):
+        """Each member writes many entries at once, then writes them again and reads back what was there."""
+        self.runs += 1
+        for name, writer in self.members.items():
+            for stem in ("", "@"):
+                prefix = f"{stem}all-{name}-{self.runs}-"
+                writer.expect(f"fillall {prefix} 40", "OK")
+                writer.expect(f"refill {prefix} 40", "OK 40")
+                self.filled[prefix] = 40
+
     def schema(self):
         """The application's schema, a Java SerializationContextInitializer on the Java members and a Schema on the
         Rust one: a message each member writes is read on every member, a registered bi-function runs from each, and a
@@ -351,6 +363,7 @@ class Cluster:
     def step(self, what):
         topology = self.verify()
         self.exchange()
+        self.batches()
         self.verify()
         print(f"PASS {what}: topology {topology}, {len(self.members)} members, {self.entries()} entries", flush=True)
 

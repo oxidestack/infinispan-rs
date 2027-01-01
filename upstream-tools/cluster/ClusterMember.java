@@ -78,6 +78,16 @@ public class ClusterMember {
                         for (int i = 0; i < Integer.parseInt(p[2]); i++) cache.put(key(p[1] + i), new AppTypes.Item("v" + i, 1));
                         say("OK");
                     }
+                    case "fillall" -> {
+                        cache.putAll(batch(p[1], Integer.parseInt(p[2])));
+                        say("OK");
+                    }
+                    case "refill" -> {
+                        // the values are written again as they are, so each previous one is the one being written
+                        var entries = batch(p[1], Integer.parseInt(p[2]));
+                        var previous = cache.getAdvancedCache().getAndPutAll(entries);
+                        say("OK " + entries.entrySet().stream().filter(e -> e.getValue().name.equals(name(previous.get(e.getKey())))).count());
+                    }
                     case "read" -> say("VALUE " + name(cache.get(key(p[1]))));
                     case "checkr" -> {
                         int n = Integer.parseInt(p[2]), bad = 0;
@@ -153,6 +163,13 @@ public class ClusterMember {
         } catch (Exception e) {
             return e.toString();
         }
+    }
+
+    /** {@code <prefix>0}.. with the values {@code fill} writes. */
+    static java.util.Map<Object, AppTypes.Item> batch(String prefix, int n) {
+        var entries = new java.util.HashMap<Object, AppTypes.Item>();
+        for (int i = 0; i < n; i++) entries.put(key(prefix + i), new AppTypes.Item("v" + i, 1));
+        return entries;
     }
 
     /** The type id an "Unknown type id" refusal names, wherever in {@code e}'s causes it is; else {@code e}. */

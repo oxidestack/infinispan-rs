@@ -251,6 +251,11 @@ fn item(name: String) -> CacheObject {
     object(&Item { name, version: 1 })
 }
 
+/// `<prefix>0`.. with the values `fill` writes.
+fn batch(prefix: &str, n: usize) -> Vec<(CacheObject, CacheObject)> {
+    (0..n).map(|i| (key(&format!("{prefix}{i}")), item(format!("v{i}")))).collect()
+}
+
 fn name(value: Option<CacheObject>) -> String {
     match value {
         None => "null".into(),
@@ -317,6 +322,17 @@ async fn answer(node: &ClusterNode, cache: &Cache, p: &[&str]) -> Result<String,
                 cache.put(&key(&format!("{prefix}{i}")), &item(format!("v{i}"))).await?;
             }
             "OK".into()
+        }
+        ["fillall", prefix, n] => {
+            cache.put_all(&batch(prefix, n.parse()?)).await?;
+            "OK".into()
+        }
+        ["refill", prefix, n] => {
+            let entries = batch(prefix, n.parse()?);
+            let previous = cache.get_and_put_all(&entries).await?;
+            // the values are written again as they are, so each previous one is the one being written
+            let same = previous.into_iter().filter(|(k, v)| entries.iter().any(|(key, value)| key == k && name(Some(v.clone())) == name(Some(value.clone())))).count();
+            format!("OK {same}")
         }
         ["read", k] => format!("VALUE {}", name(cache.get(&key(k)).await?)),
         ["checkr", prefix, n] => {
