@@ -613,3 +613,75 @@ impl Grouper<CacheObject> for Prefix {
         key.as_str().and_then(|k| k.split_once(':')).map(|(g, _)| Cow::Borrowed(g)).or(group)
     }
 }
+
+/// Holds every `SingleRpcCommand` until released.
+struct Gate {
+    arrived: AtomicUsize,
+    release: Arc<Semaphore>,
+}
+
+impl RpcInterceptor for Gate {
+    fn intercept(&self, _from: &Address, _to: &Address, command: &CacheRpcCommand) -> BoxFuture<'static, Intercepted> {
+        if !matches!(command.payload, CacheRpcPayload::Single(_)) {
+            return Box::pin(async { Intercepted::Deliver });
+        }
+        self.arrived.fetch_add(1, Ordering::SeqCst);
+        let release = self.release.clone();
+        Box::pin(async move {
+            release.acquire().await.unwrap().forget();
+            Intercepted::Deliver
+        })
+    }
+}
+
+/// Two members that `putAll` the same keys each keep the locks of their own keys while the other's share waits for
+/// them, as in Infinispan: the lock timeout breaks the wait, and no lock stays behind.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_members_that_put_all_the_same_keys_fail_by_the_lock_timeout() {
+    const REMOTE: Duration = Duration::from_secs(60);
+    let c = ReplCluster::start_with(2, &[CACHE], |mut c| {
+        c.lock_acquisition_timeout = Duration::from_secs(1);
+        c.remote_timeout = REMOTE;
+        c.distributed(2)
+    })
+    .await;
+    let keys: Vec<String> = (0..2).flat_map(|n| (0..3).map(move |i| (n, i))).map(|(n, i)| key_owned_by(&c, n, 1 - n, i)).collect();
+    let gate = Arc::new(Gate { arrived: AtomicUsize::new(0), release: Arc::new(Semaphore::new(0)) });
+    c.set_interceptor(Some(gate.clone()));
+    let writes: Vec<_> = (0..2)
+        .map(|n| {
+            let (cache, entries) = (c.cache(n, CACHE), entries(&keys, &format!("v{n}")));
+            tokio::spawn(async move { cache.put_all(&entries).await })
+        })
+        .collect();
+    // both shares are on their way and each member holds its own keys
+    eventually("each member locked its own keys", || {
+        gate.arrived.load(Ordering::SeqCst) == 2 && (0..2).all(|n| keys[n * 3..(n + 1) * 3].iter().all(|k| c.cache(n, CACHE).engine().is_locked(&s(k))))
+    })
+    .await;
+    gate.release.add_permits(2);
+    let mut errors = Vec::new();
+    for write in writes {
+        let done = tokio::time::timeout(REMOTE / 2, write).await.expect("a putAll hung").unwrap();
+        errors.extend(done.err().map(|e| e.to_string()));
+    }
+    // the first to give up unlocks its keys, which may let the other's share through
+    assert!(!errors.is_empty(), "neither putAll met the other's locks");
+    for error in &errors {
+        assert!(error.contains("ISPN000299"), "{error}");
+    }
+    for key in &keys {
+        for node in 0..2 {
+            eventually("every lock is free", || !c.cache(node, CACHE).engine().is_locked(&s(key))).await;
+        }
+    }
+    c.set_interceptor(None);
+    for node in 0..2 {
+        c.cache(node, CACHE).put_all(&entries(&keys, "after")).await.unwrap();
+    }
+    for key in &keys {
+        for node in 0..2 {
+            assert_eq!(c.cache(node, CACHE).engine().local_get(&s(key)), Some(s("after")), "node {node} {key}");
+        }
+    }
+}
