@@ -130,6 +130,7 @@ java_serialization_marshaller::math	adapted	JavaSerializationMarshallerTest#test
 lib::cache::versioned::tests::a_captured_integer_nests_in_a_versioned_wrapper	own	-	-
 lib::cache::versioned::tests::an_integer_encodes_as_the_jdk_writes_it	own	-	-
 lib::ch::address::tests::a_host_less_ip_address_hashes_to_its_port	own	-	-
+lib::ch::address::tests::an_ip_address_with_a_host_hashes_as_java_hashes_it	own	-	-
 lib::ch::java_util::tests::binary_search_matches_java	own	-	-
 lib::ch::java_util::tests::pq_polls_in_order_with_stable_heap_ties	own	-	-
 lib::factories::global_component_registry::tests::a_local_non_clustered_manager_registers_config_without_cluster_attributes	own	-	-
@@ -245,16 +246,20 @@ marshall_util::positive_range	ported	MarshallUtilTest#testPositiveRange	-
 marshall_util::random_positive_and_negative_ints	ported	MarshallUtilTest#testRandomPositiveInt,MarshallUtilTest#testRandomNegativeInt	-
 marshall_util::uuids	ported	MarshallUtilTest#testUUID	-
 murmur_hash3_string_compat::compare_hashes	ported	MurmurHash3StringCompatTest#compareHashes	-
+network_bytes::a_capacity_factor_without_a_finite_share_is_an_error	own	-	-
 network_bytes::a_deep_or_self_multiplying_java_stream_is_a_decode_error	own	-	-
 network_bytes::a_frame_with_any_byte_changed_never_panics	own	-	-
 network_bytes::a_huge_or_negative_segment_set_is_a_decode_error	own	-	-
 network_bytes::a_negative_length_is_a_decode_error	own	-	-
+network_bytes::a_rebalance_of_an_unbalanced_hash_with_a_node_without_capacity_does_not_panic	own	-	-
+network_bytes::a_topology_whose_hashes_differ_in_segments_does_not_panic_the_state_consumer	own	-	-
 network_bytes::a_truncated_address_is_a_decode_error	own	-	-
 network_bytes::a_truncated_frame_is_an_error	own	-	-
 network_bytes::a_write_for_a_segment_the_cache_does_not_have_is_answered_with_an_exception	own	-	-
 network_bytes::an_all_null_array_that_costs_nothing_on_the_wire_is_bounded	own	-	-
 network_bytes::an_exception_nested_without_end_is_an_error	own	-	-
 network_bytes::an_over_long_size_is_a_decode_error	own	-	-
+network_bytes::ip_address_members_of_a_view_own_segments_as_in_java	own	-	-
 network_bytes::nested_arrays_are_bounded	own	-	-
 operations_during_state_transfer_test::test_get	adapted	OperationsDuringStateTransferTest#testGet	only the non-transactional REPL_SYNC instance, default segment count, held by a pipeline hook instead of an interceptor
 operations_during_state_transfer_test::test_put	adapted	OperationsDuringStateTransferTest#testPut	only the non-transactional REPL_SYNC instance, default segment count, held by a pipeline hook instead of an interceptor

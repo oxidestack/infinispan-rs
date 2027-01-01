@@ -122,10 +122,12 @@ fn update_ch(
     for node in 0..node_usage.len() {
         while node_usage[node] < min_segments_per_node {
             // we can take segment from any node that has > minSegmentsPerNode + 1, not only the most used
-            if node_usage[most_used_node] <= min_segments_per_node + 1 {
-                most_used_node = find_most_used_node(&node_usage);
+            // A node without state counts as the most used one until its segments are gone, and may have had
+            // none: upstream throws a `NullPointerException` there.
+            if node_usage[most_used_node] <= min_segments_per_node + 1 || segments_by_node[most_used_node].is_empty() {
+                most_used_node = find_most_used_node(&node_usage, &segments_by_node);
             }
-            let seg = segments_by_node[most_used_node].pop_front().expect("segment to take");
+            let Some(seg) = segments_by_node[most_used_node].pop_front() else { break };
             // we don't have to add the segmentId to the new owner's queue
             primary_owners[seg] = node as i32;
             node_usage[most_used_node] -= 1;
@@ -146,10 +148,11 @@ fn find_least_used_node(usage: &[i32]) -> usize {
     res
 }
 
-fn find_most_used_node(usage: &[i32]) -> usize {
+/// The first of the most used nodes that still have a segment to give.
+fn find_most_used_node(usage: &[i32], segments_by_node: &[VecDeque<usize>]) -> usize {
     let mut res = 0;
     for node in 1..usage.len() {
-        if usage[node] > usage[res] {
+        if !segments_by_node[node].is_empty() && (segments_by_node[res].is_empty() || usage[node] > usage[res]) {
             res = node;
         }
     }

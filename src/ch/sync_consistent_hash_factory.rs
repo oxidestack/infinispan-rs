@@ -34,7 +34,9 @@ pub fn check_capacity_factors(members: &[Address], capacity_factors: Option<&Cap
         let mut total = 0f32;
         for node in members {
             match cf.get(node) {
-                Some(f) if f >= 0.0 => total += f,
+                // Finite in sum too: with an infinite total no node has a share, and the placement never ends (as in
+                // Java). The factor is a joiner's to send.
+                Some(f) if f >= 0.0 && (total + f).is_finite() => total += f,
                 other => {
                     return Err(format!(
                         "Invalid capacity factor for node {node:?}: {}",

@@ -3,6 +3,7 @@
 
 use super::java_util::{HashMapInit, hash_map_iteration_order};
 use jgroups::wire::address::Address as JAddress;
+use std::net::IpAddr;
 
 /// A node's address: a JGroups address or a persistent UUID.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -41,10 +42,8 @@ impl Address {
     /// `java.util.UUID.hashCode` differ: the former mixes the halves with `>> 32` on both, the
     /// latter XORs them first.
     ///
-    /// An `IpAddress` without a host hashes to its port (`IpAddress.hashCode`).
-    ///
-    /// Panics for a bare `IpAddress` with a host, which MockServer's clustering never uses as a member (the
-    /// same convention `jgroups::wire::address::Address::compare_to` follows).
+    /// An `IpAddress` hashes to `InetAddress.hashCode()` plus its port, and to its port alone without a host
+    /// (`IpAddress.hashCode`). A member is a `UUID` in every shipped stack, but a view is a peer's to write.
     pub fn hash_code(&self) -> i32 {
         match self {
             Address::JGroups(JAddress::Uuid { most_sig_bits: m, least_sig_bits: l })
@@ -52,14 +51,23 @@ impl Address {
                 ((m >> 32) ^ m ^ (l >> 32) ^ l) as i32
             }
             Address::JGroups(JAddress::IpAddressNoHost { port }) => i32::from(*port),
-            Address::JGroups(JAddress::IpAddress { .. }) => {
-                panic!("hashCode of a bare IpAddress member is out of scope")
-            }
+            Address::JGroups(JAddress::IpAddress { ip, port, .. }) => inet_address_hash_code(ip).wrapping_add(i32::from(*port)),
             Address::Persistent { msb, lsb } => {
                 let hilo = msb ^ lsb;
                 ((hilo >> 32) as i32) ^ (hilo as i32)
             }
         }
+    }
+}
+
+/// `InetAddress.hashCode()`: an IPv4 address as a big-endian `int`; for IPv6 the sum of its four words, each
+/// built from signed bytes (`component = (component << 8) + byte`). The scope id takes no part.
+fn inet_address_hash_code(ip: &IpAddr) -> i32 {
+    match ip {
+        IpAddr::V4(v4) => i32::from_be_bytes(v4.octets()),
+        IpAddr::V6(v6) => v6.octets().as_chunks::<4>().0.iter().fold(0i32, |hash, word| {
+            hash.wrapping_add(word.iter().fold(0i32, |c, &b| c.wrapping_shl(8).wrapping_add(i32::from(b as i8))))
+        }),
     }
 }
 
@@ -121,6 +129,26 @@ mod tests {
             let address = Address::JGroups(JAddress::IpAddressNoHost { port });
             assert_eq!(address.uuid_bits(), None);
             assert_eq!(address.hash_code(), i32::from(port));
+        }
+    }
+
+    // JGroups 5.3.16 / Infinispan 15.0.19.Final: `new JGroupsAddress(new IpAddress(host, port)).hashCode()`, recorded
+    // from the released jars.
+    #[test]
+    fn an_ip_address_with_a_host_hashes_as_java_hashes_it() {
+        for (host, scope_id, port, java) in [
+            ("127.0.0.1", 0, 7800u16, 2130714233),
+            ("10.1.2.3", 0, 65535, 167903746),
+            ("255.255.255.255", 0, 65535, 65534),
+            ("127.255.255.255", 0, 7800, -2147475849),
+            ("0.0.0.0", 0, 0, 0),
+            ("::1", 0, 7800, 7801),
+            ("fe80::1ff:fe23:4567:890a", 0, 65535, 1139181356),
+            ("fe80::8000:80ff:ffff:ffff", 5, 7800, 2088672630),
+        ] {
+            let address = Address::JGroups(JAddress::IpAddress { ip: host.parse().unwrap(), scope_id, port });
+            assert_eq!(address.uuid_bits(), None);
+            assert_eq!(address.hash_code(), java, "{host}:{port}");
         }
     }
 }

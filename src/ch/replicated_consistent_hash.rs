@@ -124,8 +124,12 @@ impl ReplicatedConsistentHash {
     }
 
     /// `locateOwnersForSegment` (`:222-232`): the primary first, then the other stateful members in
-    /// member order.
+    /// member order. A segment this hash does not have has no owner: the segment may be another hash's of the
+    /// same topology, which the coordinator writes.
     pub fn locate_owners_for_segment(&self, segment: usize) -> Vec<Address> {
+        if segment >= self.primary_owners.len() {
+            return Vec::new();
+        }
         let primary = self.locate_primary_owner_for_segment(segment).clone();
         let mut owners = Vec::with_capacity(self.members_with_state.len());
         owners.push(primary.clone());
