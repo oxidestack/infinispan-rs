@@ -76,6 +76,18 @@ pub trait Predicate: Send + Sync {
     fn test(&self, value: &CacheObject) -> Result<bool>;
 }
 
+/// `Predicate<Map.Entry>` of an application: the `filter` of a stream over a cache's entries.
+pub trait EntryPredicate: Send + Sync {
+    /// `test(entry)`.
+    fn test_entry(&self, key: &CacheObject, value: &CacheObject) -> Result<bool>;
+}
+
+/// `Function<Map.Entry, R>` of an application: the `map` of a stream over a cache's entries.
+pub trait EntryFunction: Send + Sync {
+    /// `apply(entry)`.
+    fn apply_entry(&self, key: &CacheObject, value: &CacheObject) -> Result<CacheObject>;
+}
+
 /// `java.util.function.Consumer` of an application.
 pub trait Consumer: Send + Sync {
     /// `accept(value)`.
@@ -109,6 +121,8 @@ struct Registration {
     consumer: Option<Read<dyn Consumer>>,
     manager_function: Option<Read<dyn ManagerFunction>>,
     runnable: Option<Read<dyn Runnable>>,
+    entry_predicate: Option<Read<dyn EntryPredicate>>,
+    entry_function: Option<Read<dyn EntryFunction>>,
     equals: Option<Equals>,
     hash_code: Option<HashCode>,
 }
@@ -190,6 +204,8 @@ impl Schema {
             registration.consumer = registration.consumer.or(old.consumer);
             registration.manager_function = registration.manager_function.or(old.manager_function);
             registration.runnable = registration.runnable.or(old.runnable);
+            registration.entry_predicate = registration.entry_predicate.or(old.entry_predicate);
+            registration.entry_function = registration.entry_function.or(old.entry_function);
             registration.equals = registration.equals.or(old.equals);
             registration.hash_code = registration.hash_code.or(old.hash_code);
         }
@@ -244,6 +260,16 @@ impl Schema {
     /// A shipped [`Runnable`].
     pub fn runnable<R: Message + Runnable + 'static>(&mut self) -> Result<()> {
         self.add::<R>(Registration { runnable: Some(|body| Ok(Box::new(body_of::<R>(body)?))), ..Registration::default() })
+    }
+
+    /// A shipped [`EntryPredicate`].
+    pub fn entry_predicate<P: Message + EntryPredicate + 'static>(&mut self) -> Result<()> {
+        self.add::<P>(Registration { entry_predicate: Some(|body| Ok(Box::new(body_of::<P>(body)?))), ..Registration::default() })
+    }
+
+    /// A shipped [`EntryFunction`].
+    pub fn entry_function<F: Message + EntryFunction + 'static>(&mut self) -> Result<()> {
+        self.add::<F>(Registration { entry_function: Some(|body| Ok(Box::new(body_of::<F>(body)?))), ..Registration::default() })
     }
 
     /// Refuses a user object this node cannot read, as Java does when the request that carries it arrives: its
@@ -307,6 +333,16 @@ impl Schema {
     /// The runnable `value` is.
     pub fn read_runnable(&self, value: &UserValue) -> Result<Box<dyn Runnable>> {
         self.read(value, |r| r.runnable, "Runnable")
+    }
+
+    /// The entry predicate `value` is.
+    pub fn read_entry_predicate(&self, value: &UserValue) -> Result<Box<dyn EntryPredicate>> {
+        self.read(value, |r| r.entry_predicate, "Predicate of entries")
+    }
+
+    /// The entry function `value` is.
+    pub fn read_entry_function(&self, value: &UserValue) -> Result<Box<dyn EntryFunction>> {
+        self.read(value, |r| r.entry_function, "Function of entries")
     }
 
     /// The Java `hashCode` of the key `value`.

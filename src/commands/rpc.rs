@@ -4,6 +4,7 @@
 //! `SingleRpcCommand` (id 1, `commands/remote/SingleRpcCommand.java:50-57`: `writeObject(command)`).
 
 use super::object::{CacheObject, UserValue};
+use super::stream::{self, StreamCommand};
 use super::triangle::{self, Ack, BackupOperation, BackupWrite};
 use crate::marshall::marshall_util::{marshall_size, unmarshall_size};
 use crate::statetransfer::chunk::StateChunk;
@@ -95,6 +96,8 @@ pub enum CacheRpcPayload {
     BackupWrite(BackupWrite),
     /// `BackupMultiKeyAckCommand` or `ExceptionAckCommand`: a backup owner's answer to the originator.
     Ack(Ack),
+    /// A stream's command: `InitialPublisherCommand` and its kin.
+    Stream(StreamCommand),
 }
 
 /// A `CacheRpcCommand`: a command addressed to one named cache on another node.
@@ -121,6 +124,7 @@ impl CacheRpcCommand {
             CacheRpcPayload::StateResponse(_) => STATE_RESPONSE_COMMAND_ID,
             CacheRpcPayload::BackupWrite(ref c) => c.command_id(),
             CacheRpcPayload::Ack(ref c) => c.command_id(),
+            CacheRpcPayload::Stream(ref c) => c.command_id(),
         }
     }
 
@@ -205,6 +209,7 @@ impl CacheRpcCommand {
             }
             CacheRpcPayload::BackupWrite(c) => c.write(&mut o),
             CacheRpcPayload::Ack(c) => c.write(&mut o),
+            CacheRpcPayload::Stream(c) => c.write(&mut o),
         }
         o.into_bytes()
     }
@@ -247,6 +252,7 @@ impl CacheRpcCommand {
                 BackupOperation::PutMap { entries, .. } => out.extend(entry_values(entries)),
                 BackupOperation::Noop => {}
             },
+            CacheRpcPayload::Stream(c) => out = c.user_values(),
             CacheRpcPayload::StateStart(_) | CacheRpcPayload::StateCancel(_) | CacheRpcPayload::Ack(_) => {}
         }
         out
@@ -284,6 +290,10 @@ impl CacheRpcCommand {
                 CacheRpcPayload::StateResponse(StateResponse { topology_id, chunks, apply_state })
             }
             triangle::SINGLE_KEY_BACKUP_WRITE_COMMAND_ID | triangle::PUT_MAP_BACKUP_WRITE_COMMAND_ID | triangle::BACKUP_NOOP_COMMAND_ID => CacheRpcPayload::BackupWrite(BackupWrite::read(&mut i, id)?),
+            stream::INITIAL_PUBLISHER_COMMAND_ID
+            | stream::NEXT_PUBLISHER_COMMAND_ID
+            | stream::CANCEL_PUBLISHER_COMMAND_ID
+            | stream::REDUCTION_PUBLISHER_COMMAND_ID => CacheRpcPayload::Stream(StreamCommand::read(&mut i, id)?),
             other => return Err(Error::UnknownTag { what: "cache rpc command id", value: other as i64 }),
         };
         Ok(Self { cache_name, payload })

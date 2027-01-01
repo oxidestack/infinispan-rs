@@ -874,12 +874,12 @@ needs the sources: `git submodule update --init`.
 | `core/stats/ClusteredStatsTest` | in | not yet | health and statistics |
 | `core/stats/SingleStatsTest` | in | not yet | health and statistics |
 | `core/stats/StatsMinNodeTest` | in | not yet | health and statistics |
-| `core/stream/BaseClusteredStreamIteratorTest` | in | not yet | distributed and local streams (publisher commands) |
+| `core/stream/BaseClusteredStreamIteratorTest` | in | adapted | distributed and local streams (publisher commands) |
 | `core/stream/BaseSetupStreamIteratorTest` | in | no test methods | distributed and local streams (publisher commands) |
 | `core/stream/BaseStreamIteratorEvictionTest` | in | not yet | distributed and local streams (publisher commands) |
-| `core/stream/BaseStreamIteratorTest` | in | not yet | distributed and local streams (publisher commands) |
+| `core/stream/BaseStreamIteratorTest` | in | partial 2/12 | distributed and local streams (publisher commands) |
 | `core/stream/BaseStreamIteratorWithLoaderTest` | out | - | persistence stores |
-| `core/stream/BaseStreamTest` | in | not yet | distributed and local streams (publisher commands) |
+| `core/stream/BaseStreamTest` | in | partial 3/123 | distributed and local streams (publisher commands) |
 | `core/stream/DenyReadWritesStreamTest` | out | - | partition handling and conflict resolution: only the default availability on merge is ported |
 | `core/stream/DistributedIteratorEvictionTest` | in | no test methods | distributed and local streams (publisher commands) |
 | `core/stream/DistributedNonRehashStreamTest` | in | no test methods | distributed and local streams (publisher commands) |
@@ -890,7 +890,7 @@ needs the sources: `git submodule update --init`.
 | `core/stream/DistributedStreamIteratorExceptionTest` | in | not yet | distributed and local streams (publisher commands) |
 | `core/stream/DistributedStreamIteratorReadCommittedTxTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/stream/DistributedStreamIteratorRepeatableReadTxTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
-| `core/stream/DistributedStreamIteratorTest` | in | not yet | distributed and local streams (publisher commands) |
+| `core/stream/DistributedStreamIteratorTest` | in | partial 4/11 | distributed and local streams (publisher commands) |
 | `core/stream/DistributedStreamIteratorWithLoaderTest` | out | - | persistence stores |
 | `core/stream/DistributedStreamIteratorWithPassivationTest` | out | - | persistence stores |
 | `core/stream/DistributedStreamIteratorWithStoreAsBinaryTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |

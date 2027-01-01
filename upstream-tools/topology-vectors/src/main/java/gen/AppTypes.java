@@ -1,5 +1,6 @@
 package gen;
 
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -179,8 +180,42 @@ public final class AppTypes {
       }
    }
 
+   /** Entries whose item's name starts with a prefix: what {@code cache.entrySet().stream().filter} ships. */
+   @ProtoTypeId(100005)
+   public static final class EntryNamed implements Predicate<Map.Entry<Object, Item>> {
+      @ProtoField(1)
+      final String prefix;
+
+      @ProtoFactory
+      EntryNamed(String prefix) {
+         this.prefix = prefix;
+      }
+
+      @Override
+      public boolean test(Map.Entry<Object, Item> entry) {
+         return entry.getValue().name.startsWith(prefix);
+      }
+   }
+
+   /** An entry's key, or with {@code name} its item's name: a {@code map} of an entry stream. */
+   @ProtoTypeId(100006)
+   public static final class EntryPart implements Function<Map.Entry<Object, Item>, Object> {
+      @ProtoField(number = 1, defaultValue = "false")
+      final boolean name;
+
+      @ProtoFactory
+      EntryPart(boolean name) {
+         this.name = name;
+      }
+
+      @Override
+      public Object apply(Map.Entry<Object, Item> entry) {
+         return name ? entry.getValue().name : entry.getKey();
+      }
+   }
+
    @ProtoSchema(includeClasses = {Item.class, Key.class, Append.class, HasPrefix.class, ReloadCertificate.class,
-         Record.class, Seen.class, Fail.class, Alien.class},
+         Record.class, Seen.class, Fail.class, Alien.class, EntryNamed.class, EntryPart.class},
          schemaFileName = "app.proto", schemaFilePath = "proto", schemaPackageName = "app", service = false)
    public interface AppSchema extends GeneratedSchema {
    }

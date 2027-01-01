@@ -1,0 +1,662 @@
+//! Streams over a cache's entries, `cache.entrySet().stream()` of 15.0.19.Final: `filter` and `map` with the
+//! application's functions, `count()` and an iterator, every entry once while members join and leave.
+//!
+//! The node that starts a stream asks, for every segment, an owner that reads it: itself, or the primary
+//! (`ClusterPublisherManagerImpl.determineOwnerToReadFrom`). A node that does not read a segment it is asked for, or
+//! gives it up before sending it, reports it lost (`LocalPublisherManagerImpl`), and the originator asks again in a
+//! later topology, naming the keys of that segment it already has (`SubscriberHandler.sendInitialCommand`).
+//!
+//! The functions travel as ProtoStream messages and are registered in [`Schema`] with
+//! [`Schema::entry_predicate`] and [`Schema::entry_function`] for those over entries, and
+//! [`Schema::predicate`] and [`Schema::function`] for those after a `map`.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use super::container::{StoredEntry, key_bytes};
+use super::write_pipeline::{CacheEngine, CacheError};
+use crate::commands::object::{CacheObject, UserValue};
+use crate::commands::rpc::{CacheRpcCommand, CacheRpcPayload};
+use crate::commands::stream::{CountResult, EXACTLY_ONCE, InitialPublisher, PublisherResponse, Reduction, StreamCommand, StreamItem, StreamOp};
+use crate::commands::write::flags;
+use crate::marshall::schema::{EntryFunction, EntryPredicate, Function, Predicate, Schema};
+use crate::statetransfer::int_set::{IntSet, IntSetClass};
+use crate::ch::address::Address;
+use crate::topology::messages::{Response, ResponseValue};
+use crate::topology::transport::RemoteError;
+
+/// `stateTransfer().chunkSize()`, what a stream's `distributedBatchSize` is unless set.
+const DEFAULT_BATCH: u32 = 512;
+
+/// The most a batch is given room for before its entries are seen: the size asked for comes off the wire.
+const MAX_BATCH: u32 = 1 << 16;
+
+fn unsupported(e: impl std::fmt::Display) -> CacheError {
+    CacheError::Unsupported(e.to_string())
+}
+
+enum Stage {
+    EntryFilter(Box<dyn EntryPredicate>),
+    EntryMap(Box<dyn EntryFunction>),
+    Filter(Box<dyn Predicate>),
+    Map(Box<dyn Function>),
+}
+
+/// The operations of a stream, their functions read once.
+struct Pipeline(Vec<Stage>);
+
+impl Pipeline {
+    fn new(schema: &Schema, ops: &[StreamOp]) -> Result<Self, CacheError> {
+        let mut mapped = false;
+        let stages = ops.iter().map(|op| {
+            let stage = match (op, mapped) {
+                (StreamOp::Filter(f), false) => schema.read_entry_predicate(f).map(Stage::EntryFilter),
+                (StreamOp::Filter(f), true) => schema.read_predicate(f).map(Stage::Filter),
+                (StreamOp::Map(f), false) => schema.read_entry_function(f).map(Stage::EntryMap),
+                (StreamOp::Map(f), true) => schema.read_function(f).map(Stage::Map),
+            };
+            mapped |= matches!(op, StreamOp::Map(_));
+            stage.map_err(unsupported)
+        });
+        stages.collect::<Result<_, _>>().map(Self)
+    }
+
+    /// What the stream makes of `entry`: `None` when a filter drops it.
+    fn apply(&self, entry: &StoredEntry) -> Result<Option<StreamItem>, CacheError> {
+        let mut mapped: Option<CacheObject> = None;
+        for stage in &self.0 {
+            // `new` put the entry stages before the first map and the others after it
+            match (stage, &mapped) {
+                (Stage::EntryFilter(p), None) => {
+                    if !p.test_entry(&entry.key, &entry.value).map_err(unsupported)? {
+                        return Ok(None);
+                    }
+                }
+                (Stage::EntryMap(f), None) => mapped = Some(f.apply_entry(&entry.key, &entry.value).map_err(unsupported)?),
+                (Stage::Filter(p), Some(v)) => {
+                    if !p.test(v).map_err(unsupported)? {
+                        return Ok(None);
+                    }
+                }
+                (Stage::Map(f), Some(v)) => mapped = Some(f.apply(v).map_err(unsupported)?),
+                _ => return Err(CacheError::Unsupported("a stream's operations out of order".into())),
+            }
+        }
+        Ok(Some(match mapped {
+            Some(v) => StreamItem::Object(v),
+            None => StreamItem::Entry(entry.to_internal()),
+        }))
+    }
+}
+
+/// The segments an answering node still has to send, with their keys as it listed them.
+struct Source {
+    pending: VecDeque<i32>,
+    keys: HashMap<i32, Vec<Vec<u8>>>,
+    removals: u64,
+    /// `CACHE_MODE_LOCAL`: what this node holds, whether or not it owns it
+    local: bool,
+    excluded: HashSet<Vec<u8>>,
+    lost: IntSet,
+}
+
+impl Source {
+    fn new(engine: &CacheEngine, segments: &IntSet, excluded: &[CacheObject], command_flags: i64) -> Result<Self, CacheError> {
+        let local = command_flags & flags::CACHE_MODE_LOCAL != 0;
+        let mut source = Source {
+            pending: segments.iter().collect(),
+            keys: HashMap::new(),
+            removals: 0,
+            local,
+            excluded: excluded.iter().map(key_bytes).collect(),
+            lost: IntSet::new().with_class(IntSetClass::Small),
+        };
+        source.list(engine)?;
+        Ok(source)
+    }
+
+    /// Lists the keys of the pending segments and drops, as lost, those this node does not read.
+    fn list(&mut self, engine: &CacheEngine) -> Result<(), CacheError> {
+        let wanted = IntSet::of(self.pending.iter().copied());
+        (self.removals, self.keys) = engine.container.keys_by_segment(&wanted);
+        if self.local {
+            return Ok(());
+        }
+        // asked after the keys: a removal follows the topology that takes a segment away
+        let read = engine.segments_read_here()?;
+        let lost = &mut self.lost;
+        self.pending.retain(|&s| {
+            let mine = read.contains(s);
+            if !mine {
+                lost.insert(s);
+            }
+            mine
+        });
+        Ok(())
+    }
+
+    /// The next segment this node can send, with its entries.
+    fn next(&mut self, engine: &CacheEngine) -> Result<Option<(i32, Vec<StoredEntry>)>, CacheError> {
+        while let Some(&segment) = self.pending.front() {
+            let keys = self.keys.get(&segment).map_or(&[][..], Vec::as_slice);
+            let Some(mut entries) = engine.container.entries_of(keys, self.removals) else {
+                self.list(engine)?;
+                continue;
+            };
+            self.pending.pop_front();
+            if !self.excluded.is_empty() {
+                entries.retain(|e| !self.excluded.contains(&key_bytes(&e.key)));
+            }
+            return Ok(Some((segment, entries)));
+        }
+        Ok(None)
+    }
+}
+
+/// An iteration an originator holds open on this node (`PublisherHandler.PublisherState`).
+struct Iteration {
+    pipeline: Pipeline,
+    batch: usize,
+    track_keys: bool,
+    source: Source,
+    current: Option<(i32, std::vec::IntoIter<StoredEntry>)>,
+}
+
+impl Iteration {
+    fn batch(&mut self, engine: &CacheEngine) -> Result<PublisherResponse, CacheError> {
+        let mut out = PublisherResponse { results: Vec::with_capacity(self.batch), keys: self.track_keys.then(Vec::new), ..PublisherResponse::default() };
+        let mut completed = IntSet::new().with_class(IntSetClass::Small);
+        // results of the open segment in this batch
+        let mut count = 0;
+        while out.results.len() < self.batch {
+            let Some((segment, entries)) = &mut self.current else {
+                match self.source.next(engine)? {
+                    Some((segment, entries)) => self.current = Some((segment, entries.into_iter())),
+                    None => {
+                        out.complete = true;
+                        break;
+                    }
+                }
+                continue;
+            };
+            let segment = *segment;
+            match entries.next() {
+                Some(entry) => {
+                    if let Some(item) = self.pipeline.apply(&entry)? {
+                        out.results.push(item);
+                        if let Some(keys) = &mut out.keys {
+                            keys.push(entry.key);
+                        }
+                        count += 1;
+                    }
+                }
+                None => {
+                    completed.insert(segment);
+                    if count > 0 {
+                        out.segment_results.push((segment, count));
+                        count = 0;
+                    }
+                    if let Some(keys) = &mut out.keys {
+                        keys.clear();
+                    }
+                    self.current = None;
+                }
+            }
+        }
+        if let Some((segment, _)) = &self.current
+            && count > 0
+        {
+            out.segment_results.push((*segment, count));
+        }
+        out.completed = (!completed.is_empty()).then_some(completed);
+        out.lost = (!self.source.lost.is_empty()).then(|| std::mem::replace(&mut self.source.lost, IntSet::new().with_class(IntSetClass::Small)));
+        Ok(out)
+    }
+}
+
+/// An iteration, locked while a batch is built.
+type Shared = Arc<Mutex<Iteration>>;
+
+/// The iterations open on this node, by originator and request id.
+#[derive(Default)]
+pub(crate) struct Publishers {
+    open: Mutex<HashMap<(Address, String), Shared>>,
+    next_id: AtomicU64,
+}
+
+impl Publishers {
+    /// How many iterations are open (`PublisherHandler.openPublishers`).
+    pub(crate) fn len(&self) -> usize {
+        self.open.lock().unwrap().len()
+    }
+}
+
+impl CacheEngine {
+    /// The segments this node reads in its current topology.
+    fn segments_read_here(&self) -> Result<IntSet, CacheError> {
+        let topology = self.current_topology()?;
+        let read = topology.read_consistent_hash().ok_or(CacheError::NotRunning)?;
+        let me = self.address();
+        Ok(IntSet::of((0..read.num_segments()).filter(|&s| read.locate_owners_for_segment(s).contains(&me)).map(|s| s as i32)))
+    }
+
+    /// `segments` that are ones of this cache, which a set off the wire need not be.
+    fn own_segments(&self, segments: &IntSet) -> IntSet {
+        IntSet::of(segments.iter().filter(|&s| s >= 0 && s < self.cfg.num_segments))
+    }
+
+    /// `PublisherHandler.register`: opens the iteration and answers its first batch.
+    fn open_iteration(&self, origin: &Address, c: InitialPublisher) -> Result<PublisherResponse, CacheError> {
+        let members = self.members();
+        let mut iteration = Iteration {
+            pipeline: Pipeline::new(&self.cfg.schema, &c.ops)?,
+            batch: c.batch_size.clamp(1, MAX_BATCH) as usize,
+            track_keys: c.track_keys,
+            source: Source::new(self, &self.own_segments(&c.segments), &c.excluded_keys, c.flags)?,
+            current: None,
+        };
+        let answer = iteration.batch(self)?;
+        let mut open = self.publishers.open.lock().unwrap();
+        // an originator that left will not ask for the rest
+        open.retain(|(from, _), _| members.contains(from));
+        let id = (origin.clone(), c.request_id);
+        if answer.complete {
+            open.remove(&id);
+        } else {
+            open.insert(id, Arc::new(Mutex::new(iteration)));
+        }
+        Ok(answer)
+    }
+
+    /// `PublisherHandler.getNext`.
+    fn next_batch(&self, origin: &Address, request_id: &str) -> Result<PublisherResponse, CacheError> {
+        let id = (origin.clone(), request_id.to_string());
+        let iteration = self.publishers.open.lock().unwrap().get(&id).cloned();
+        let iteration = iteration.ok_or_else(|| CacheError::Remote(format!("Publisher for requestId {request_id} doesn't exist!")))?;
+        let answer = iteration.lock().unwrap().batch(self);
+        if !matches!(&answer, Ok(a) if !a.complete) {
+            self.publishers.open.lock().unwrap().remove(&id);
+        }
+        answer
+    }
+
+    fn close_iteration(&self, origin: &Address, request_id: &str) {
+        self.publishers.open.lock().unwrap().remove(&(origin.clone(), request_id.to_string()));
+    }
+
+    /// `LocalPublisherManager.entryReduction` of a count.
+    fn count_here(&self, c: &Reduction) -> Result<CountResult, CacheError> {
+        let pipeline = Pipeline::new(&self.cfg.schema, &c.ops)?;
+        let mut source = Source::new(self, &self.own_segments(&c.segments), &c.excluded_keys, c.flags)?;
+        let mut count = 0;
+        while let Some((_, entries)) = source.next(self)? {
+            for entry in &entries {
+                count += i64::from(pipeline.0.is_empty() || pipeline.apply(entry)?.is_some());
+            }
+        }
+        Ok(CountResult { suspected: Some(source.lost), count })
+    }
+
+    /// The answer to a stream's command from `origin`.
+    pub(crate) fn handle_stream(&self, origin: &Address, command: StreamCommand) -> Result<Option<Response>, CacheError> {
+        let value = match command {
+            StreamCommand::Initial(c) => ResponseValue::Publisher(self.open_iteration(origin, c)?),
+            StreamCommand::Next { request_id, .. } => ResponseValue::Publisher(self.next_batch(origin, &request_id)?),
+            StreamCommand::Reduction(c) => ResponseValue::Count(self.count_here(&c)?),
+            StreamCommand::Cancel { request_id } => {
+                self.close_iteration(origin, &request_id);
+                return Ok(Some(Response::Successful(None)));
+            }
+        };
+        Ok(Some(Response::Successful(Some(Box::new(value)))))
+    }
+
+    /// How many iterations other nodes, and this one, hold open here.
+    pub fn open_publishers(&self) -> usize {
+        self.publishers.len()
+    }
+
+    /// For each of `remaining`, the node a stream reads it from.
+    fn targets(&self, remaining: &IntSet) -> Result<(i32, Vec<(Address, IntSet)>), CacheError> {
+        let topology = self.current_topology()?;
+        let me = self.address();
+        let mut targets: Vec<(Address, IntSet)> = Vec::new();
+        for segment in remaining.iter() {
+            let dist = self.distribution(&topology, segment)?;
+            let target = if dist.read_owners.contains(&me) { &me } else { &dist.primary };
+            match targets.iter_mut().find(|(a, _)| a == target) {
+                Some((_, set)) => {
+                    set.insert(segment);
+                }
+                None => targets.push((target.clone(), IntSet::of([segment]).with_class(IntSetClass::Small))),
+            }
+        }
+        // the remote ones first: they answer while this node reads its own
+        targets.sort_by_key(|(a, _)| *a == me);
+        Ok((topology.topology_id, targets))
+    }
+
+    /// The answer of `target` to `command`; `None` when it cannot answer, and the segments must be asked for again
+    /// in a later topology.
+    async fn ask(&self, target: &Address, command: StreamCommand) -> Result<Option<ResponseValue>, CacheError> {
+        // `JGroupsTransport` answers for a member outside the view with `CacheNotFoundResponse`
+        if !self.members().contains(target) {
+            return Ok(None);
+        }
+        let request = CacheRpcCommand { cache_name: self.cfg.name.clone(), payload: CacheRpcPayload::Stream(command) }.to_bytes();
+        // ClusterPublisherManagerImpl.start: three times the remote timeout
+        match self.transport().invoke(target, request, self.cfg.remote_timeout * 3).await {
+            Ok(Some(Response::Successful(Some(value)))) => Ok(Some(*value)),
+            Ok(Some(Response::CacheNotFound | Response::Unsure)) | Err(RemoteError::Suspect(_)) => Ok(None),
+            Ok(Some(Response::Exception(t))) => Err(CacheError::Remote(format!("{:?}: {}", t.kind, t.message.unwrap_or_default()))),
+            Ok(other) => Err(unexpected(&other)),
+            Err(RemoteError::Timeout) => Err(CacheError::Timeout(format!("ISPN000476: Timed out waiting for a stream from {target:?}"))),
+            // the request never got there or its answer never came back (a member that is going, before the view
+            // says so): what was not received is asked for again
+            Err(RemoteError::Other(m)) => {
+                log::debug!("a stream's request to {target:?} failed, asking again in a later topology: {m}");
+                Ok(None)
+            }
+        }
+    }
+}
+
+fn unexpected(answer: &dyn std::fmt::Debug) -> CacheError {
+    CacheError::Remote(format!("unexpected answer to a stream: {answer:?}"))
+}
+
+fn all_segments(engine: &CacheEngine) -> IntSet {
+    IntSet::range(engine.cfg.num_segments).with_class(IntSetClass::Small)
+}
+
+/// `CacheStream` over a cache's entries. Build it with [`Cache::entry_stream`](super::encoder_cache::Cache::entry_stream);
+/// every entry the cache holds from the start of the terminal operation to its end is seen exactly once, also while
+/// members join and leave.
+#[derive(Clone)]
+pub struct CacheStream {
+    engine: Arc<CacheEngine>,
+    flags: i64,
+    ops: Vec<StreamOp>,
+    batch: u32,
+}
+
+impl CacheStream {
+    pub(crate) fn new(engine: Arc<CacheEngine>, flags: i64) -> Self {
+        Self { engine, flags, ops: Vec::new(), batch: DEFAULT_BATCH }
+    }
+
+    /// `filter(predicate)`: an entry predicate before the first `map`, a predicate of its results after.
+    pub fn filter(mut self, predicate: UserValue) -> Self {
+        self.ops.push(StreamOp::Filter(predicate));
+        self
+    }
+
+    /// `map(function)`.
+    pub fn map(mut self, function: UserValue) -> Self {
+        self.ops.push(StreamOp::Map(function));
+        self
+    }
+
+    /// `distributedBatchSize(size)`: how many results an answer of another node holds at most.
+    pub fn distributed_batch_size(mut self, size: u32) -> Self {
+        self.batch = size.max(1);
+        self
+    }
+
+    fn local(&self) -> bool {
+        self.flags & flags::CACHE_MODE_LOCAL != 0
+    }
+
+    fn reduction(&self, segments: IntSet, topology_id: i32) -> Reduction {
+        Reduction { segments, excluded_keys: Vec::new(), flags: self.flags, guarantee: EXACTLY_ONCE, ops: self.ops.clone(), topology_id }
+    }
+
+    /// `count()`.
+    pub async fn count(&self) -> Result<u64, CacheError> {
+        let engine = &self.engine;
+        let mut remaining = all_segments(engine);
+        if self.local() {
+            return Ok(engine.count_here(&self.reduction(remaining, -1))?.count as u64);
+        }
+        let me = engine.address();
+        let mut count = 0;
+        let mut deadline = tokio::time::Instant::now() + engine.cfg.remote_timeout;
+        loop {
+            let (topology_id, targets) = engine.targets(&remaining)?;
+            let mut asked = tokio::task::JoinSet::new();
+            let mut here = None;
+            for (target, segments) in targets {
+                if target == me {
+                    here = Some(segments);
+                    continue;
+                }
+                let (engine, command) = (engine.clone(), self.reduction(segments.clone(), topology_id));
+                asked.spawn(async move { (segments, engine.ask(&target, StreamCommand::Reduction(command)).await) });
+            }
+            let mut answers = Vec::new();
+            if let Some(segments) = here {
+                let result = engine.count_here(&self.reduction(segments.clone(), topology_id))?;
+                answers.push((segments, Some(result)));
+            }
+            while let Some(joined) = asked.join_next().await {
+                let (segments, answer) = joined.map_err(|e| CacheError::Remote(e.to_string()))?;
+                let result = match answer? {
+                    Some(ResponseValue::Count(result)) => Some(result),
+                    Some(other) => return Err(unexpected(&other)),
+                    None => None,
+                };
+                answers.push((segments, result));
+            }
+            let before = remaining.len();
+            for (mut segments, result) in answers {
+                let Some(result) = result else { continue };
+                count += result.count;
+                if let Some(suspected) = &result.suspected {
+                    segments.remove_all(suspected);
+                }
+                remaining.remove_all(&segments);
+            }
+            if remaining.is_empty() {
+                return Ok(count as u64);
+            }
+            if remaining.len() < before {
+                deadline = tokio::time::Instant::now() + engine.cfg.remote_timeout;
+            }
+            engine.await_retry_topology(topology_id, deadline).await?;
+        }
+    }
+
+    /// `iterator()`.
+    pub fn iterator(&self) -> StreamIterator {
+        StreamIterator {
+            stream: self.clone(),
+            remaining: all_segments(&self.engine),
+            received: HashMap::new(),
+            ready: VecDeque::new(),
+            pass: VecDeque::new(),
+            topology_id: None,
+            open: None,
+            progressed: false,
+            deadline: tokio::time::Instant::now() + self.engine.cfg.remote_timeout,
+        }
+    }
+}
+
+/// An iteration under way on one node. Dropped before its last batch, it is closed there: by an iterator dropped
+/// early, and by a `next` dropped while it waits.
+struct Open {
+    engine: Arc<CacheEngine>,
+    target: Address,
+    request_id: String,
+    /// whether the first batch has arrived, so that the next one is asked for
+    started: bool,
+    /// the node may still hold it
+    held: bool,
+    segments: IntSet,
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        if !self.held {
+            return;
+        }
+        let engine = &self.engine;
+        let request_id = std::mem::take(&mut self.request_id);
+        if self.target == engine.address() {
+            engine.close_iteration(&self.target, &request_id);
+        } else {
+            let payload = CacheRpcPayload::Stream(StreamCommand::Cancel { request_id });
+            let request = CacheRpcCommand { cache_name: engine.cfg.name.clone(), payload }.to_bytes();
+            engine.transport().send(&self.target, request);
+        }
+    }
+}
+
+/// The iterator of a [`CacheStream`]. Dropping it before the end closes what it holds open on other members.
+pub struct StreamIterator {
+    stream: CacheStream,
+    /// segments not yet received to their end
+    remaining: IntSet,
+    /// the keys received of each of those
+    received: HashMap<i32, Vec<CacheObject>>,
+    ready: VecDeque<StreamItem>,
+    /// the nodes still to ask in this pass
+    pass: VecDeque<(Address, IntSet)>,
+    /// the topology of this pass
+    topology_id: Option<i32>,
+    open: Option<Open>,
+    progressed: bool,
+    deadline: tokio::time::Instant,
+}
+
+impl StreamIterator {
+    /// The next result, `None` after the last.
+    pub async fn next(&mut self) -> Result<Option<StreamItem>, CacheError> {
+        loop {
+            if let Some(item) = self.ready.pop_front() {
+                return Ok(Some(item));
+            }
+            if self.remaining.is_empty() {
+                return Ok(None);
+            }
+            if self.stream.local() {
+                self.read_local()?;
+                continue;
+            }
+            if self.open.is_some() {
+                self.fetch().await?;
+                continue;
+            }
+            if let Some((target, segments)) = self.pass.pop_front() {
+                let id = self.stream.engine.publishers.next_id.fetch_add(1, Ordering::Relaxed);
+                let request_id = format!("{:?}#{id}", self.stream.engine.address());
+                self.open = Some(Open { engine: self.stream.engine.clone(), target, request_id, started: false, held: false, segments });
+                continue;
+            }
+            // a pass is over with segments left: they moved, ask again in a later topology
+            if let Some(id) = self.topology_id {
+                if self.progressed {
+                    self.deadline = tokio::time::Instant::now() + self.stream.engine.cfg.remote_timeout;
+                }
+                self.stream.engine.await_retry_topology(id, self.deadline).await?;
+            }
+            let (topology_id, targets) = self.stream.engine.targets(&self.remaining)?;
+            self.topology_id = Some(topology_id);
+            self.progressed = false;
+            self.pass = targets.into();
+        }
+    }
+
+    /// Everything this node holds, for a `CACHE_MODE_LOCAL` stream.
+    fn read_local(&mut self) -> Result<(), CacheError> {
+        let engine = &self.stream.engine;
+        let pipeline = Pipeline::new(&engine.cfg.schema, &self.stream.ops)?;
+        for entry in engine.container.entries() {
+            if let Some(item) = pipeline.apply(&entry)? {
+                self.ready.push_back(item);
+            }
+        }
+        self.remaining.clear();
+        Ok(())
+    }
+
+    /// One batch of the open iteration.
+    async fn fetch(&mut self) -> Result<(), CacheError> {
+        let engine = self.stream.engine.clone();
+        let me = engine.address();
+        // a `next` dropped while waiting leaves nothing open here, and its segments are asked for again
+        let Some(mut open) = self.open.take() else { return Ok(()) };
+        let topology_id = self.topology_id.unwrap_or(0);
+        let command = if open.started {
+            StreamCommand::Next { request_id: open.request_id.clone(), topology_id }
+        } else {
+            let excluded_keys = open.segments.iter().filter_map(|s| self.received.get(&s)).flatten().cloned().collect();
+            let ops = self.stream.ops.clone();
+            StreamCommand::Initial(InitialPublisher {
+                request_id: open.request_id.clone(),
+                guarantee: EXACTLY_ONCE,
+                batch_size: self.stream.batch,
+                segments: open.segments.clone(),
+                excluded_keys,
+                flags: self.stream.flags,
+                // a map hides the keys
+                track_keys: ops.iter().any(|op| matches!(op, StreamOp::Map(_))),
+                ops,
+                topology_id,
+            })
+        };
+        open.held = true;
+        let response = if open.target == me {
+            match command {
+                StreamCommand::Initial(c) => Some(engine.open_iteration(&me, c)?),
+                _ => Some(engine.next_batch(&me, &open.request_id)?),
+            }
+        } else {
+            match engine.ask(&open.target, command).await? {
+                Some(ResponseValue::Publisher(response)) => Some(response),
+                Some(other) => return Err(unexpected(&other)),
+                None => None,
+            }
+        };
+        // the node no longer runs the cache
+        let Some(response) = response else {
+            open.held = false;
+            return Ok(());
+        };
+        open.started = true;
+        open.held = !response.complete;
+        self.take(response)?;
+        if open.held {
+            self.open = Some(open);
+        }
+        Ok(())
+    }
+
+    fn take(&mut self, response: PublisherResponse) -> Result<(), CacheError> {
+        let mut at = 0;
+        for (i, &(segment, count)) in response.segment_results.iter().enumerate() {
+            let end = at + count as usize;
+            let results = response.results.get(at..end).ok_or_else(|| CacheError::Remote("a stream's batch counts more results than it has".into()))?;
+            let received = self.received.entry(segment).or_default();
+            received.extend(results.iter().filter_map(|r| match r {
+                StreamItem::Entry(e) => Some(e.key.clone()),
+                StreamItem::Object(_) => None,
+            }));
+            // with tracked keys they are sent for the segment still open, the last one
+            if i + 1 == response.segment_results.len()
+                && let Some(keys) = &response.keys
+            {
+                received.extend(keys.iter().cloned());
+            }
+            at = end;
+        }
+        for segment in response.completed.iter().flat_map(IntSet::iter) {
+            self.received.remove(&segment);
+            self.progressed |= self.remaining.remove(segment);
+        }
+        self.progressed |= !response.results.is_empty();
+        self.ready.extend(response.results);
+        Ok(())
+    }
+}

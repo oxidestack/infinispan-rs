@@ -281,11 +281,11 @@ pub trait ExecuteHook: Send + Sync {
 
 mod put_map;
 
-struct Distribution {
-    topology_id: i32,
-    primary: Address,
-    write_owners: Vec<Address>,
-    read_owners: Vec<Address>,
+pub(super) struct Distribution {
+    pub(super) topology_id: i32,
+    pub(super) primary: Address,
+    pub(super) write_owners: Vec<Address>,
+    pub(super) read_owners: Vec<Address>,
 }
 
 struct Perform {
@@ -331,6 +331,8 @@ pub struct CacheEngine {
     pub commit_manager: Arc<CommitManager>,
     execute_hook: std::sync::Mutex<Option<Arc<dyn ExecuteHook>>>,
     state_transfer: std::sync::OnceLock<Arc<StateTransferManager>>,
+    /// The iterations of streams open on this node.
+    pub(crate) publishers: super::stream::Publishers,
     /// `ExpirationManagerImpl.expiring`: keys with a `RemoveExpiredCommand` in flight
     expiring: std::sync::Mutex<std::collections::HashSet<Vec<u8>>>,
 }
@@ -380,9 +382,18 @@ impl CacheEngine {
                 commit_manager: Arc::new(CommitManager::new()),
                 execute_hook: std::sync::Mutex::new(None),
                 state_transfer: std::sync::OnceLock::new(),
+                publishers: Default::default(),
                 expiring: std::sync::Mutex::new(std::collections::HashSet::new()),
             }
         })
+    }
+
+    pub(super) fn transport(&self) -> &Arc<dyn CacheTransport> {
+        &self.transport
+    }
+
+    pub(super) fn members(&self) -> Vec<Address> {
+        self.transport.members()
     }
 
     /// The local node's address.
@@ -475,11 +486,11 @@ impl CacheEngine {
         Ok(self.partitioner.get_segment(&hash))
     }
 
-    fn current_topology(&self) -> Result<CacheTopology, CacheError> {
+    pub(super) fn current_topology(&self) -> Result<CacheTopology, CacheError> {
         (self.topology)().ok_or(CacheError::NotRunning)
     }
 
-    fn distribution(&self, topology: &CacheTopology, segment: i32) -> Result<Distribution, CacheError> {
+    pub(super) fn distribution(&self, topology: &CacheTopology, segment: i32) -> Result<Distribution, CacheError> {
         let write = topology.write_consistent_hash().ok_or(CacheError::NotRunning)?;
         let read = topology.read_consistent_hash().ok_or(CacheError::NotRunning)?;
         let seg = segment as usize;
@@ -564,7 +575,7 @@ impl CacheEngine {
     }
 
     /// Before a retry: the topology after `id`, or the timeout.
-    async fn await_retry_topology(&self, id: i32, deadline: tokio::time::Instant) -> Result<(), CacheError> {
+    pub(super) async fn await_retry_topology(&self, id: i32, deadline: tokio::time::Instant) -> Result<(), CacheError> {
         tokio::time::sleep(Duration::from_millis(1)).await;
         if self.wait_for_topology_after(id, deadline).await {
             Ok(())
@@ -1147,6 +1158,7 @@ impl CacheEngine {
             CacheRpcPayload::Single(c) => Some(c.topology_id()),
             CacheRpcPayload::ClusteredGet(g) => Some(g.topology_id),
             CacheRpcPayload::BackupWrite(b) => Some(b.topology_id),
+            CacheRpcPayload::Stream(c) => c.topology_id(),
             _ => None,
         };
         if let (Some(id), Some(m)) = (topology_id, self.state_transfer()) {
@@ -1158,6 +1170,10 @@ impl CacheEngine {
             }
         }
         let response = match command.payload {
+            CacheRpcPayload::Stream(c) => {
+                let origin = origin.cloned().ok_or_else(|| CacheError::Remote("a stream's command of no node".into()))?;
+                return Ok(self.handle_stream(&origin, c)?.map(|r| Self::response_bytes(&r)));
+            }
             CacheRpcPayload::Single(cmd) => self.handle_remote_write(cmd).await,
             CacheRpcPayload::ClusteredGet(g) => self.handle_clustered_get(g),
             CacheRpcPayload::BackupWrite(b) => {

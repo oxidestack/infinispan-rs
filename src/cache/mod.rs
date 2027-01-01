@@ -7,6 +7,7 @@ pub mod data_container;
 pub mod encoder_cache;
 pub mod equality;
 pub mod locking;
+pub mod stream;
 pub mod testing;
 pub mod time_service;
 pub mod triangle;

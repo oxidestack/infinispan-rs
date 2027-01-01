@@ -155,3 +155,15 @@ write command vectors. Labels: `expire:lifespan-string`, `expire:lifespan-versio
 `mixed_cluster_compute_lambda.hex`: a `Cache.compute` lambda (the `LambdaMarshaller` bytes from the lambda tag byte
 to the end of `instantiatedMethodType`) as `mockserver/mockserver:clustered-8.0.0` put it on the JGroups wire. A Rust
 node refuses it.
+
+## Stream vectors (distributed streams)
+
+`stream.hex`, recorded by `upstream-tools/generate-topology-vectors.sh --capture` from
+`upstream-tools/topology-vectors/src/main/java/gen/StreamCaptureGen.java` (`--check` does not compare it: the request
+ids and addresses are a run's own): the frames two 15.0.19 nodes of a `DIST_SYNC` cache with one owner exchange for
+`cache.entrySet().stream()`, with and without `filter` and `map` of `AppTypes`' classes. `count()` sends a
+`ReductionPublisherRequestCommand` (31) answered by a `SegmentPublisherResult`; an iterator sends an
+`InitialPublisherCommand` (18), then `NextPublisherCommand`s (25), and a `CancelPublisherCommand` (49) when it is closed
+early, answered by a `PublisherResponse`, or by a `KeyPublisherResponse` after a `map`. Labels are
+`<scenario>/<class>`. Every stream of `entrySet()` starts with a `map(EncoderEntryMapper)`, which for a cache with no
+configured encoding is the identity; `tests/stream_vectors.rs` reads every frame and writes it back byte for byte.

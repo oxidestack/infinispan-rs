@@ -55,6 +55,11 @@ impl Cache {
         Cache { engine: self.engine.clone(), flags: self.flags | flags }
     }
 
+    /// `entrySet().stream()`: over the whole cache, or with `CACHE_MODE_LOCAL` over what this node holds.
+    pub fn entry_stream(&self) -> super::stream::CacheStream {
+        super::stream::CacheStream::new(self.engine.clone(), self.flags)
+    }
+
     /// Registers `l`, called after each change applied on this node.
     pub fn add_listener(&self, l: Arc<dyn EntryListener>) {
         self.engine.add_listener(l);
