@@ -1077,15 +1077,28 @@ impl CacheEngine {
                     payload: CacheRpcPayload::ClusteredGet(ClusteredGet { key: key.clone(), segment: Some(segment), flags: 0, is_write: false, topology_id: topology.topology_id }),
                 }
                 .to_bytes();
+                // `RemoteGetSingleKeyCollector`: the first successful answer wins, an owner that cannot tell or is gone
+                // leaves the question to the next one, and any other answer fails the read.
                 match self.transport.invoke(owner, request, self.cfg.remote_timeout).await {
                     Ok(Some(Response::Successful(Some(v)))) => {
-                        if let ResponseValue::InternalCacheValue(icv) = *v {
-                            return Ok(Some(icv.value));
-                        }
+                        return match *v {
+                            ResponseValue::InternalCacheValue(icv) => Ok(Some(icv.value)),
+                            other => Err(CacheError::Remote(format!("Unexpected response from {owner:?}: {other:?}"))),
+                        };
                     }
                     Ok(Some(Response::Successful(None))) | Ok(None) => return Ok(None),
-                    Ok(Some(Response::Unsure | Response::CacheNotFound)) => unsure = true,
-                    Ok(_) | Err(_) => continue,
+                    Ok(Some(Response::Unsure | Response::CacheNotFound)) | Err(RemoteError::Suspect(_)) => unsure = true,
+                    Ok(Some(Response::Exception(t))) => match t.kind {
+                        ExceptionKind::OutdatedTopology { .. } => unsure = true,
+                        _ => return Err(remote_read_error(owner, *t)),
+                    },
+                    Ok(Some(other @ Response::Unsuccessful(_))) => {
+                        return Err(CacheError::Remote(format!("Unexpected response from {owner:?}: {other:?}")));
+                    }
+                    Err(RemoteError::Timeout) => {
+                        return Err(CacheError::Timeout(format!("ISPN000476: Timed out waiting for responses for request from {owner:?}")));
+                    }
+                    Err(RemoteError::Other(m)) => return Err(CacheError::Remote(m)),
                 }
             }
             if !unsure {
@@ -1207,6 +1220,15 @@ fn exception_error(t: Throwable) -> CacheError {
         ExceptionKind::Timeout => CacheError::Timeout(m),
         ExceptionKind::SuspectException => CacheError::Suspect(m),
         _ => CacheError::Remote(m),
+    }
+}
+
+/// `ResponseCollectors.wrapRemoteException`, for the answer of a remote read.
+fn remote_read_error(sender: &Address, t: Throwable) -> CacheError {
+    let cause = t.message.clone().unwrap_or_default();
+    match exception_error(t) {
+        CacheError::Suspect(_) => CacheError::Suspect(format!("ISPN000281: {sender:?} reported that a third node was suspected, see cause for info on the node that was suspected: {cause}")),
+        _ => CacheError::Remote(format!("ISPN000217: Received exception from {sender:?}, see cause for remote stack trace: {cause}")),
     }
 }
 

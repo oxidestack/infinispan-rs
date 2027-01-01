@@ -440,6 +440,8 @@ protostream_marshaller_test::basic_types_are_marshallable	adapted	commons/marsha
 protostream_marshaller_test::an_unregistered_object_is_refused	adapted	ProtostreamUserMarshallerTest#testMarshallingException	a type without a codec does not compile; the refusal is of an unregistered one, on reading
 protostream_marshaller_test::registered_objects_are_marshalled_and_put	adapted	ProtostreamUserMarshallerTest#testProtostreamMarshallerLoaded	one schema in the cache configuration for the two initializers; the delegate marshaller class is not asserted
 protostream_marshaller_test::a_schema_knows_the_types_it_was_given_alone	adapted	ServiceLoadSerializationContextInitializerTest#testSCILoaded	no service loader: the schema is handed to the configuration
+unsure_response::a_read_an_owner_answers_with_an_exception_fails	own	-	-
+unsure_response::a_read_the_transport_fails_returns_that_error	own	-	-
 user_schema::a_registered_schema_encodes_objects_as_java_does	own	-	-
 user_schema::a_write_and_a_compute_of_the_schema_match_java	own	-	-
 user_schema::a_shipped_function_leaves_the_value_java_leaves	own	-	-
