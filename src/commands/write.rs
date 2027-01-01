@@ -45,6 +45,8 @@ pub mod flags {
     pub const FAIL_SILENTLY: i64 = 1 << 8;
     /// `Flag.SKIP_OWNERSHIP_CHECK`: write even when this node does not own the key.
     pub const SKIP_OWNERSHIP_CHECK: i64 = 1 << 15;
+    /// `Flag.SKIP_REMOTE_LOOKUP`: do not ask another node for the previous value.
+    pub const SKIP_REMOTE_LOOKUP: i64 = 1 << 9;
     /// `Flag.PUT_FOR_STATE_TRANSFER`: a write state transfer applies.
     pub const PUT_FOR_STATE_TRANSFER: i64 = 1 << 12;
     /// `Flag.IGNORE_RETURN_VALUES`: the caller does not need the previous value.

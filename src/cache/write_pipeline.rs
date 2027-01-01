@@ -223,10 +223,17 @@ struct Perform {
     mutation: Option<Mutation>,
 }
 
+/// An entry's value and metadata, as a read found them.
+type Found = (CacheObject, Option<Metadata>);
+
 /// A change staged by [`CacheEngine::perform`], applied by [`CacheEngine::commit`].
 enum Mutation {
     Put { key: CacheObject, value: CacheObject, metadata: Option<Metadata>, segment: i32, existed: bool, old: CacheObject, old_metadata: Option<Metadata>, flags: i64 },
     Remove { key: CacheObject, removed: CacheObject, removed_metadata: Option<Metadata>, expired: bool, flags: i64 },
+    /// The removal of a key this node does not hold. It is committed like any other change, so state read
+    /// before the removal cannot bring the entry back (`CallInterceptor.visitRemoveCommand` marks such an entry
+    /// changed and removed).
+    Absent { key: CacheObject, flags: i64 },
     Clear { flags: i64 },
     /// A received state transfer entry (`PutKeyValueCommand` with `STATE_TRANSFER_FLAGS`): keeps the
     /// timestamps it was sent with.
@@ -587,8 +594,14 @@ impl CacheEngine {
             )
         };
         let result = self.perform(&cmd, origin_local).map_err(Attempt::Fail)?;
-        // RemoveCommand.shouldReplicate: a remove of a missing key is not replicated
-        let replicate = result.successful && !(result.non_existent && matches!(cmd, WriteCommand::Remove(_)));
+        // RemoveCommand.shouldReplicate: a remove of a missing key is not replicated. A retried one is (as is a
+        // computeIfPresent), which Java does not do: this node may have applied the first attempt as a backup,
+        // while another owner did not.
+        let replicate = if result.non_existent {
+            cmd.has_any_flag(flags::COMMAND_RETRY) && (result.successful || matches!(cmd, WriteCommand::Compute(_)))
+        } else {
+            result.successful
+        };
         if replicate && dist.write_owners.len() > 1 {
             self.broadcast_backup(&mut cmd).await?;
         }
@@ -639,7 +652,13 @@ impl CacheEngine {
     /// `EntryWrappingInterceptor.checkTopology` accepted the topology (so a retried command starts from
     /// the unchanged container).
     fn perform(&self, cmd: &WriteCommand, origin_local: bool) -> Result<Perform, CacheError> {
-        let p = self.perform_command(cmd)?;
+        self.perform_loaded(cmd, origin_local, None)
+    }
+
+    /// [`CacheEngine::perform`] with the previous value of a compute taken from `loaded` instead of this node's
+    /// container.
+    fn perform_loaded(&self, cmd: &WriteCommand, origin_local: bool, loaded: Option<Option<Found>>) -> Result<Perform, CacheError> {
+        let p = self.perform_command(cmd, loaded)?;
         if let Some(m) = &p.mutation {
             self.notify_pre(m, cmd, origin_local);
         }
@@ -675,11 +694,11 @@ impl CacheEngine {
                     }
                 }
             }
-            Mutation::StatePut { .. } => {}
+            Mutation::Absent { .. } | Mutation::StatePut { .. } => {}
         }
     }
 
-    fn perform_command(&self, cmd: &WriteCommand) -> Result<Perform, CacheError> {
+    fn perform_command(&self, cmd: &WriteCommand, loaded: Option<Option<Found>>) -> Result<Perform, CacheError> {
         let ok = |value: CacheObject, mutation: Option<Mutation>| Perform { value, successful: true, non_existent: false, mutation };
         let fail = |value: CacheObject| Perform { value, successful: false, non_existent: false, mutation: None };
         let opt = |o: &Option<CacheObject>| o.clone().unwrap_or(CacheObject::Null);
@@ -745,7 +764,8 @@ impl CacheEngine {
                 let Some(prev) = prev else {
                     // nothing to remove
                     return Ok(if c.value_matcher.matches(None, &c.value, &CacheObject::Null, &Self::eq) {
-                        Perform { value: if conditional { boolean(true) } else { CacheObject::Null }, successful: true, non_existent: true, mutation: None }
+                        let absent = Mutation::Absent { key: c.key.clone(), flags: c.flags };
+                        Perform { value: if conditional { boolean(true) } else { CacheObject::Null }, successful: true, non_existent: true, mutation: Some(absent) }
                     } else {
                         Perform { value: boolean(false), successful: false, non_existent: true, mutation: None }
                     });
@@ -763,15 +783,18 @@ impl CacheEngine {
                 Ok(ok(response, Some(Mutation::Remove { key: c.key.clone(), removed: prev, removed_metadata: prev_meta, expired: false, flags: c.flags })))
             }
             WriteCommand::Compute(c) => {
-                let prev_entry = self.container.peek(&c.key);
-                let prev_meta = prev_entry.as_ref().and_then(|e| e.metadata);
-                let prev = prev_entry.map(|e| e.value);
+                let loaded = loaded.unwrap_or_else(|| self.container.peek(&c.key).map(|e| (e.value, e.metadata)));
+                let prev_meta = loaded.as_ref().and_then(|(_, m)| *m);
+                let prev = loaded.map(|(v, _)| v);
+                // A backup gets a compute only when the primary's took effect, so finding nothing here means the
+                // entry is gone: Java's function returns nothing for the value it loaded, and this records that.
+                let absent = || (c.flags & flags::BACKUP_WRITE != 0).then(|| Mutation::Absent { key: c.key.clone(), flags: c.flags });
                 if c.compute_if_present && prev.is_none() {
-                    return Ok(fail(CacheObject::Null));
+                    return Ok(Perform { value: CacheObject::Null, successful: false, non_existent: true, mutation: absent() });
                 }
                 let new = c.function.function.apply(prev.as_ref()).map_err(|e| CacheError::Function(e.to_string()))?;
                 match (prev, new) {
-                    (None, None) => Ok(ok(CacheObject::Null, None)),
+                    (None, None) => Ok(ok(CacheObject::Null, absent())),
                     (Some(old), Some(new)) => Ok(ok(
                         new.clone(),
                         Some(Mutation::Put { key: c.key.clone(), value: new, metadata: c.metadata, segment: c.segment, existed: true, old, old_metadata: prev_meta, flags: c.flags }),
@@ -790,7 +813,8 @@ impl CacheEngine {
                 let removal = |e: &StoredEntry| Mutation::Remove { key: c.key.clone(), removed: e.value.clone(), removed_metadata: e.metadata, expired: true, flags: c.flags };
                 // When it isn't the primary owner, just accept the removal as is, trusting the primary did the appropriate checks
                 if c.flags & flags::BACKUP_WRITE != 0 {
-                    return Ok(ok(boolean(true), raw.as_ref().map(removal)));
+                    let mutation = raw.as_ref().map(removal).unwrap_or_else(|| Mutation::Absent { key: c.key.clone(), flags: c.flags });
+                    return Ok(ok(boolean(true), Some(mutation)));
                 }
                 let Some(e) = raw else {
                     // Nothing to remove since the entry doesn't exist - assume command was successful
@@ -848,6 +872,13 @@ impl CacheEngine {
                         Self::report(self.notifier.notify_cache_entry_removed(&key, &removed, removed_metadata, false, &ctx, Some(&info)));
                     }
                 }
+            }
+            Mutation::Absent { key, flags } => {
+                let segment = self.segment_of(&key).unwrap_or(-1);
+                // nothing to notify, but the state may have put the entry since the command looked it up
+                self.commit_manager.commit(&key_bytes(&key), op(flags), segment, || {
+                    self.container.remove(&key);
+                });
             }
             Mutation::Clear { flags } => {
                 // EntryWrappingInterceptor.visitClearCommand: no key may be written by state transfer from now on
@@ -962,7 +993,7 @@ impl CacheEngine {
             Err(e)
         } else {
             // a backup applying the primary's command (or a node that was sent one it does not own)
-            match self.perform(&cmd, false) {
+            match self.load_for_compute(&cmd, &dist).await.and_then(|loaded| self.perform_loaded(&cmd, false, loaded)) {
                 Err(e) => Err(Attempt::Fail(e)),
                 Ok(p) => {
                     self.run_hook(&cmd, false).await;
@@ -991,6 +1022,17 @@ impl CacheEngine {
         }
     }
 
+    /// `BaseDistributionInterceptor.handleNonTxWriteCommand`: a node that does not read the segment yet (it is
+    /// still receiving its state) computes from the value the read owners hold, not from its own container
+    /// (`ComputeCommand.loadType` is `OWNER`). `None` when this node's container is the one to use.
+    async fn load_for_compute(self: &Arc<Self>, cmd: &WriteCommand, dist: &Distribution) -> Result<Option<Option<Found>>, CacheError> {
+        let WriteCommand::Compute(c) = cmd else { return Ok(None) };
+        if cmd.has_any_flag(flags::CACHE_MODE_LOCAL | flags::SKIP_REMOTE_LOOKUP) || dist.read_owners.contains(&self.address()) {
+            return Ok(None);
+        }
+        self.get_lookup(&c.key, 0).await.map(Some)
+    }
+
     /// `ClusteredGetCommand.invokeAsync`: a local read of the entry.
     fn handle_clustered_get(&self, g: ClusteredGet) -> Option<Response> {
         if self.current_topology().is_err() {
@@ -1013,15 +1055,15 @@ impl CacheEngine {
 
     /// `get` with flags: `CACHE_MODE_LOCAL`/`SKIP_REMOTE_LOOKUP` never leave the node.
     pub async fn get_with_flags(self: &Arc<Self>, key: &CacheObject, f: i64) -> Result<Option<CacheObject>, CacheError> {
-        let value = self.get_lookup(key, f).await?;
+        let value = self.get_lookup(key, f).await?.map(|(value, _)| value);
         if let Some(h) = self.execute_hook() {
             h.after_get_lookup(&self.address(), key).await;
         }
         Ok(value)
     }
 
-    async fn get_lookup(self: &Arc<Self>, key: &CacheObject, f: i64) -> Result<Option<CacheObject>, CacheError> {
-        if f & (flags::CACHE_MODE_LOCAL | (1 << 9)) != 0 {
+    async fn get_lookup(self: &Arc<Self>, key: &CacheObject, f: i64) -> Result<Option<Found>, CacheError> {
+        if f & (flags::CACHE_MODE_LOCAL | flags::SKIP_REMOTE_LOOKUP) != 0 {
             return Ok(self.read_local(key));
         }
         let topology = self.current_topology()?;
@@ -1040,7 +1082,7 @@ impl CacheEngine {
             match self.transport.invoke(owner, request, self.cfg.remote_timeout).await {
                 Ok(Some(Response::Successful(Some(v)))) => {
                     if let ResponseValue::InternalCacheValue(icv) = *v {
-                        return Ok(Some(icv.value));
+                        return Ok(Some((icv.value, None)));
                     }
                 }
                 Ok(Some(Response::Successful(None))) | Ok(None) => return Ok(None),
@@ -1054,14 +1096,14 @@ impl CacheEngine {
     /// starts a `RemoveExpiredCommand` without making the reader wait: `handlePossibleExpiration` ->
     /// `ClusterExpirationManager.entryExpiredInMemory`, where `waitOnLifespanExpiration(isWrite = false)` is false
     /// (`expiration/impl/ClusterExpirationManager.java:355-380`, `ExpirationManagerImpl.java:240-260`).
-    fn read_local(self: &Arc<Self>, key: &CacheObject) -> Option<CacheObject> {
+    fn read_local(self: &Arc<Self>, key: &CacheObject) -> Option<Found> {
         if let Some(e) = self.container.peek_including_expired(key).filter(|e| e.expired(self.container.now())) {
             self.expire_in_memory(e);
             return None;
         }
         // `EntryFactoryImpl.getFromContainer` reads with `container.peek` (`container/impl/EntryFactoryImpl.java:285-286`):
         // a read through the cache API is not an access for the Caffeine eviction policy
-        self.container.peek(key).map(|e| e.value)
+        self.container.peek(key).map(|e| (e.value, e.metadata))
     }
 
     /// `ClusterExpirationManager.handleLifespanExpireEntry`: one expiration per key at a time, issued with
