@@ -44,11 +44,11 @@ fn exception_response(e: &super::cluster_cache_status::TopologyError) -> Respons
     let kind = if msg.starts_with("ISPN000408") || msg.starts_with("ISPN000409") || msg.starts_with("ISPN000410") {
         ExceptionKind::CacheJoinException
     } else if msg.contains("IllegalLifecycleStateException") {
-        return Response::Exception { kind: ExceptionKind::IllegalLifecycleState, message: None };
+        return Response::exception(ExceptionKind::IllegalLifecycleState, None);
     } else {
         ExceptionKind::CacheException
     };
-    Response::Exception { kind, message: Some(msg) }
+    Response::exception(kind, Some(msg))
 }
 
 fn decode_body(body: ResponseBody) -> Result<Response, RemoteError> {
@@ -60,10 +60,10 @@ fn decode_body(body: ResponseBody) -> Result<Response, RemoteError> {
             let r = ObjectInput::new(&b).read_response().map_err(|e| RemoteError::Other(e.to_string()))?;
             match r {
                 Response::CacheNotFound => Err(RemoteError::Suspect("CacheNotFoundResponse".into())),
-                Response::Exception { kind: ExceptionKind::SuspectException, message } => {
-                    Err(RemoteError::Suspect(message.unwrap_or_default()))
+                Response::Exception(t) if t.kind == ExceptionKind::SuspectException => {
+                    Err(RemoteError::Suspect(t.message.unwrap_or_default()))
                 }
-                Response::Exception { message, .. } => Err(RemoteError::Other(message.unwrap_or_default())),
+                Response::Exception(t) => Err(RemoteError::Other(t.message.unwrap_or_default())),
                 ok => Ok(ok),
             }
         }

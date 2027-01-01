@@ -167,8 +167,8 @@ impl OutboundTransferTask {
                 log::debug!("Node {:?} left cache {} while we were sending state to it, cancelling transfer.", self.destination, self.cache_name);
                 self.cancel();
             }
-            Ok(Some(Response::Exception { message, .. })) => {
-                log::error!("Failed to send entries to node {:?}: {message:?}", self.destination);
+            Ok(Some(Response::Exception(t))) => {
+                log::error!("Failed to send entries to node {:?}: {:?}", self.destination, t.message);
                 self.cancel();
             }
             Err(e) => {

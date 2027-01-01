@@ -13,5 +13,6 @@ pub mod node;
 pub mod rebalance;
 pub mod support;
 pub mod testing;
+pub mod throwable;
 pub mod transport;
 pub mod wire;

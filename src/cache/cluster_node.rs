@@ -88,7 +88,7 @@ impl CacheRpcSink for EngineRouter {
             let Some(engine) = engine else { return Some(response_bytes(&Response::CacheNotFound)) };
             match engine.handle_rpc_from(Some(&origin), &request).await {
                 Ok(answer) => answer,
-                Err(e) => Some(response_bytes(&Response::Exception { kind: ExceptionKind::CacheException, message: Some(e.to_string()) })),
+                Err(e) => Some(response_bytes(&Response::exception(ExceptionKind::CacheException, Some(e.to_string())))),
             }
         })
     }

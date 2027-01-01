@@ -28,7 +28,7 @@ fn read_everything(b: &[u8]) {
 }
 
 fn frames() -> Vec<Vec<u8>> {
-    let frames: Vec<Vec<u8>> = ["topology_wire.hex", "java_pair_topology.hex", "state_transfer.hex", "write_commands.hex", "expiry.hex"]
+    let frames: Vec<Vec<u8>> = ["topology_wire.hex", "java_pair_topology.hex", "state_transfer.hex", "write_commands.hex", "expiry.hex", "responses.hex"]
         .iter()
         .flat_map(|f| vector_lines(f).into_iter().flatten())
         // the columns that hold a frame: an ID_INTERNAL object in hex
@@ -165,6 +165,25 @@ async fn a_write_for_a_segment_the_cache_does_not_have_is_answered_with_an_excep
         put.segment = segment;
         command.payload = CacheRpcPayload::Single(WriteCommand::Put(put.clone()));
         let answer = engine.handle_rpc(&command.to_bytes()).await.unwrap().expect("an answer");
-        assert!(matches!(ObjectInput::new(&answer).read_response().unwrap(), Response::Exception { .. }), "{segment}");
+        assert!(matches!(ObjectInput::new(&answer).read_response().unwrap(), Response::Exception(_)), "{segment}");
     }
+}
+
+#[test]
+fn an_exception_nested_without_end_is_an_error() {
+    // ExceptionResponse, then a CacheException with no message whose cause is another, and so on
+    let mut causes = vec![0x02, 0x05];
+    for _ in 0..100_000 {
+        causes.extend([0x02, 0x92, 0x00, 0x03, 0x01]);
+    }
+    assert!(matches!(ObjectInput::new(&causes).read_response(), Err(Error::Malformed(_))));
+    // one CacheException that claims more suppressed exceptions than a response may hold, all of them bare
+    let mut wide = vec![0x02, 0x05, 0x02, 0x92, 0x00, 0x03, 0x01, 0x00];
+    let mut size = infinispan::marshall::primitives::ByteWriter::new();
+    infinispan::marshall::marshall_util::marshall_size(&mut size, 100_000);
+    wide.extend(size.into_bytes());
+    for _ in 0..100_000 {
+        wide.extend([0x02, 0x92, 0x00, 0x00]);
+    }
+    assert!(matches!(ObjectInput::new(&wide).read_response(), Err(Error::Malformed(_))));
 }

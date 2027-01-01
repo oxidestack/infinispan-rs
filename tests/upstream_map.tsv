@@ -247,6 +247,7 @@ network_bytes::a_truncated_frame_is_an_error	own	-	-
 network_bytes::a_version_at_the_largest_long_wraps_as_javas_does	own	-	-
 network_bytes::a_write_for_a_segment_the_cache_does_not_have_is_answered_with_an_exception	own	-	-
 network_bytes::an_all_null_array_that_costs_nothing_on_the_wire_is_bounded	own	-	-
+network_bytes::an_exception_nested_without_end_is_an_error	own	-	-
 network_bytes::an_over_long_size_is_a_decode_error	own	-	-
 network_bytes::nested_arrays_are_bounded	own	-	-
 operations_during_state_transfer_test::test_get	adapted	OperationsDuringStateTransferTest#testGet	only the non-transactional REPL_SYNC instance, default segment count, held by a pipeline hook instead of an interceptor
@@ -331,6 +332,9 @@ replicated_api_test::test_replace	adapted	ReplicatedAPITest#testReplace	non-tran
 replicated_api_test::test_replace_with_old_val	adapted	ReplicatedAPITest#testReplaceWithOldVal	non-transactional cache where upstream is transactional
 replication_exception_test::test_lock_acquisition_timeout	adapted	ReplicationExceptionTest#testLockAcquisitionTimeout	the key lock is held directly instead of by a prepared transaction
 replication_exception_test::test_sync_repl_timeout	adapted	ReplicationExceptionTest#testSyncReplTimeout	non-transactional cache; the delay is injected in the transport
+responses_wire::generic_throwable	ported	RemoteExceptionExternalizerTest#testGenericThrowable	-
+responses_wire::java_exception_responses	own	-	-
+responses_wire::known_throwable	ported	RemoteExceptionExternalizerTest#testKnownThrowable	-
 state_consumer_test::state_of_an_old_rebalance_is_discarded_and_tracking_stops_with_the_transfer	own	-	-
 state_consumer_test::test_cluster_recover_during_state_transfer	adapted	StateConsumerTest#testClusterRecoverDuringStateTransfer	REPL_SYNC with the consumer as a joiner instead of DIST_SYNC
 state_consumer_test::test_join_during_state_transfer	adapted	StateConsumerTest#testJoinDuringStateTransfer	REPL_SYNC with the consumer as a joiner instead of DIST_SYNC

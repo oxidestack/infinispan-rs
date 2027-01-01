@@ -38,7 +38,7 @@ use crate::notify::cache_notifier::{CacheMode, CacheNotifier, ClusteringDependen
 use crate::notify::event::{Event, EventKind};
 use crate::notify::listener_registration::{ListenerAttrs, ListenerDefinition, ListenerMethod, NotifierError};
 use crate::topology::cache_topology::CacheTopology;
-use crate::topology::messages::{ExceptionKind, Response, ResponseValue, TIMEOUT_EXCEPTION};
+use crate::topology::messages::{ExceptionKind, Response, ResponseValue, TIMEOUT_EXCEPTION, Throwable};
 use crate::topology::support::BoxFuture;
 use crate::topology::transport::RemoteError;
 use crate::statetransfer::chunk::InternalCacheEntry;
@@ -498,7 +498,7 @@ impl CacheEngine {
         let request = CacheRpcCommand::single(&self.cfg.name, cmd.clone()).to_bytes();
         for (_, r) in self.transport.invoke_on_all(request, self.cfg.remote_timeout).await {
             match r {
-                Ok(Some(Response::Exception { kind, message })) => return Err(Attempt::Fail(exception_error(kind, message))),
+                Ok(Some(Response::Exception(t))) => return Err(Attempt::Fail(exception_error(*t))),
                 Ok(_) | Err(RemoteError::Suspect(_)) => {}
                 Err(RemoteError::Timeout) => return Err(Attempt::Fail(CacheError::Timeout("ISPN000476: Timed out waiting for responses".into()))),
                 Err(RemoteError::Other(m)) => return Err(Attempt::Fail(CacheError::Remote(m))),
@@ -616,8 +616,8 @@ impl CacheEngine {
             match r {
                 // ignoreLeavers: a member that left or does not run the cache is not an error
                 Ok(Some(Response::CacheNotFound)) | Err(RemoteError::Suspect(_)) => {}
-                Ok(Some(Response::Exception { kind: ExceptionKind::OutdatedTopology { .. }, .. })) => return Err(Attempt::Retry),
-                Ok(Some(Response::Exception { kind, message })) => return Err(Attempt::Fail(exception_error(kind, message))),
+                Ok(Some(Response::Exception(t))) if matches!(t.kind, ExceptionKind::OutdatedTopology { .. }) => return Err(Attempt::Retry),
+                Ok(Some(Response::Exception(t))) => return Err(Attempt::Fail(exception_error(*t))),
                 Ok(_) => {}
                 Err(RemoteError::Timeout) => {
                     return Err(Attempt::Fail(CacheError::Timeout(format!(
@@ -978,7 +978,7 @@ impl CacheEngine {
             }
         };
         match outcome {
-            Err(Attempt::Retry) => Some(Response::Exception { kind: ExceptionKind::OutdatedTopology { retry_same_topology: false }, message: None }),
+            Err(Attempt::Retry) => Some(Response::exception(ExceptionKind::OutdatedTopology { retry_same_topology: false }, None)),
             Err(Attempt::Fail(e)) => Some(exception_response(&e)),
             Ok(o) => {
                 // DefaultResponseGenerator.getResponse
@@ -1150,15 +1150,16 @@ fn response_to_outcome(r: Response) -> Result<Outcome, Attempt> {
         Response::Successful(v) => Ok(Outcome { value: value(v)?, successful: true }),
         Response::Unsuccessful(v) => Ok(Outcome { value: value(v)?, successful: false }),
         Response::CacheNotFound => Err(Attempt::Retry),
-        Response::Exception { kind: ExceptionKind::OutdatedTopology { .. }, .. } => Err(Attempt::Retry),
-        Response::Exception { kind, message } => Err(Attempt::Fail(exception_error(kind, message))),
+        Response::Exception(t) if matches!(t.kind, ExceptionKind::OutdatedTopology { .. }) => Err(Attempt::Retry),
+        Response::Exception(t) => Err(Attempt::Fail(exception_error(*t))),
     }
 }
 
-fn exception_error(kind: ExceptionKind, message: Option<String>) -> CacheError {
-    let m = message.unwrap_or_default();
-    match kind {
+fn exception_error(t: Throwable) -> CacheError {
+    let m = t.message.unwrap_or_default();
+    match t.kind {
         ExceptionKind::Generic(c) if c == TIMEOUT_EXCEPTION => CacheError::Timeout(m),
+        ExceptionKind::Timeout => CacheError::Timeout(m),
         ExceptionKind::SuspectException => CacheError::Suspect(m),
         _ => CacheError::Remote(m),
     }
@@ -1166,9 +1167,9 @@ fn exception_error(kind: ExceptionKind, message: Option<String>) -> CacheError {
 
 fn exception_response(e: &CacheError) -> Response {
     match e {
-        CacheError::Timeout(m) => Response::Exception { kind: ExceptionKind::Generic(TIMEOUT_EXCEPTION), message: Some(m.clone()) },
-        CacheError::Suspect(m) => Response::Exception { kind: ExceptionKind::SuspectException, message: Some(m.clone()) },
-        other => Response::Exception { kind: ExceptionKind::CacheException, message: Some(other.to_string()) },
+        CacheError::Timeout(m) => Response::exception(ExceptionKind::Generic(TIMEOUT_EXCEPTION.into()), Some(m.clone())),
+        CacheError::Suspect(m) => Response::exception(ExceptionKind::SuspectException, Some(m.clone())),
+        other => Response::exception(ExceptionKind::CacheException, Some(other.to_string())),
     }
 }
 

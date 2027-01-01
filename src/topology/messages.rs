@@ -3,6 +3,7 @@
 //! `Response` wrappers (`remoting/responses/`).
 
 use super::cache_topology::CacheTopology;
+pub use super::throwable::{ExceptionKind, ID_EXCEPTIONS, TIMEOUT_EXCEPTION, Throwable};
 use super::wire::{ID_NULL, ObjectInput, ObjectOutput, Reusable, require_members};
 use crate::statetransfer::int_set::MAX_SEGMENTS;
 use crate::ch::address::Address;
@@ -203,58 +204,19 @@ pub enum Response {
     Unsuccessful(Option<Box<ResponseValue>>),
     /// `CacheNotFoundResponse.INSTANCE`.
     CacheNotFound,
-    /// `ExceptionResponse` carrying one of the `ThrowableExternalizer` kinds the topology layer raises
-    /// (message only: no cause and no suppressed exceptions).
-    Exception {
-        /// The exception's class.
-        kind: ExceptionKind,
-        /// The exception's message.
-        message: Option<String>,
-    },
+    /// `ExceptionResponse`: the exception a command failed with.
+    Exception(Box<Throwable>),
 }
 
-/// `org.infinispan.commons.TimeoutException`: not the `java.util.concurrent.TimeoutException`
-/// the externalizer numbers (23), so it is written by name (the vector `resp:exception-timeout` shows it).
-pub const TIMEOUT_EXCEPTION: &str = "org.infinispan.commons.TimeoutException";
-
-/// `ThrowableExternalizer` ids (`marshall/exts/ThrowableExternalizer.java:50-76`) for the exceptions
-/// the topology layer throws.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExceptionKind {
-    /// `org.infinispan.commons.CacheException`.
-    CacheException,
-    /// `org.infinispan.topology.CacheJoinException`.
-    CacheJoinException,
-    /// `org.infinispan.commons.IllegalLifecycleStateException`.
-    IllegalLifecycleState,
-    /// `org.infinispan.remoting.transport.jgroups.SuspectException`.
-    SuspectException,
-    /// `OutdatedTopologyException` (18): `true` for `RETRY_SAME_TOPOLOGY` (`topologyIdDelta == 0`).
-    OutdatedTopology {
-        /// Whether the command is retried in the same topology.
-        retry_same_topology: bool,
-    },
-    /// `UNKNOWN` (-1): a class the externalizer does not number, written by name.
-    Generic(&'static str),
-}
-
-impl ExceptionKind {
-    fn id(self) -> i16 {
-        match self {
-            ExceptionKind::CacheException => 3,
-            ExceptionKind::CacheJoinException => 6,
-            ExceptionKind::IllegalLifecycleState => 13,
-            ExceptionKind::SuspectException => 22,
-            ExceptionKind::OutdatedTopology { .. } => 18,
-            ExceptionKind::Generic(_) => -1,
-        }
+impl Response {
+    /// An `ExceptionResponse` of an exception with no cause.
+    pub fn exception(kind: ExceptionKind, message: Option<String>) -> Self {
+        Response::Exception(Box::new(Throwable::new(kind, message)))
     }
 }
 
 /// The externalizer id of `ExceptionResponse`.
 pub const ID_EXCEPTION_RESPONSE: u8 = 5;
-/// The externalizer id of `ThrowableExternalizer`.
-pub const ID_EXCEPTIONS: u8 = 146;
 
 /// What a topology command's `invokeAsync` returns inside a `SuccessfulResponse`.
 #[derive(Debug, Clone, PartialEq)]
@@ -386,22 +348,9 @@ impl ObjectOutput {
     pub fn write_response(&mut self, r: &Response) {
         match r {
             Response::CacheNotFound => self.write_internal_header(ID_CACHE_NOT_FOUND_RESPONSE),
-            Response::Exception { kind, message } => {
+            Response::Exception(t) => {
                 self.write_internal_header(ID_EXCEPTION_RESPONSE);
-                self.write_internal_header(ID_EXCEPTIONS);
-                self.w.write_short(kind.id());
-                match kind {
-                    ExceptionKind::OutdatedTopology { retry_same_topology } => self.w.write_boolean(*retry_same_topology),
-                    _ => {
-                        if let ExceptionKind::Generic(class) = kind {
-                            self.w.write_utf(class);
-                        }
-                        // writeMessageAndCause: message, cause (null), suppressed (empty array)
-                        crate::marshall::marshall_util::marshall_string(&mut self.w, message.as_deref());
-                        self.write_null();
-                        marshall_size(&mut self.w, 0);
-                    }
-                }
+                self.write_throwable(t);
             }
             Response::Successful(v) => {
                 self.write_internal_header(ID_SUCCESSFUL_RESPONSE);
@@ -562,35 +511,7 @@ impl ObjectInput<'_> {
         }
         match self.r.read_unsigned_byte()? {
             ID_CACHE_NOT_FOUND_RESPONSE => Ok(Response::CacheNotFound),
-            ID_EXCEPTION_RESPONSE => {
-                self.expect_internal(ID_EXCEPTIONS, "Throwable header")?;
-                let id = self.r.read_short()?;
-                if id == 18 {
-                    let retry_same_topology = self.r.read_boolean()?;
-                    return Ok(Response::Exception { kind: ExceptionKind::OutdatedTopology { retry_same_topology }, message: None });
-                }
-                let kind = match id {
-                    3 => ExceptionKind::CacheException,
-                    6 => ExceptionKind::CacheJoinException,
-                    13 => ExceptionKind::IllegalLifecycleState,
-                    22 => ExceptionKind::SuspectException,
-                    -1 => {
-                        let class = self.r.read_utf()?;
-                        if class != TIMEOUT_EXCEPTION {
-                            return Err(Error::Malformed(format!("unsupported exception class {class}")));
-                        }
-                        ExceptionKind::Generic(TIMEOUT_EXCEPTION)
-                    }
-                    other => return Err(Error::UnknownTag { what: "ThrowableExternalizer id", value: other as i64 }),
-                };
-                let message = crate::marshall::marshall_util::unmarshall_string(&mut self.r)?;
-                let cause_tag = self.r.read_unsigned_byte()?;
-                let suppressed = unmarshall_size(&mut self.r)?;
-                if cause_tag != ID_NULL || suppressed > 0 {
-                    return Err(Error::Malformed("exceptions with a cause or suppressed exceptions are not modelled".into()));
-                }
-                Ok(Response::Exception { kind, message })
-            }
+            ID_EXCEPTION_RESPONSE => Ok(Response::Exception(Box::new(self.read_throwable()?))),
             ID_SUCCESSFUL_RESPONSE => Ok(Response::Successful(self.read_response_value()?.map(Box::new))),
             ID_UNSUCCESSFUL_RESPONSE => Ok(Response::Unsuccessful(self.read_response_value()?.map(Box::new))),
             other => Err(Error::UnknownTag { what: "Response externalizer id", value: other as i64 }),
