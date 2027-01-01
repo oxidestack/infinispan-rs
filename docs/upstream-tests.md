@@ -1493,6 +1493,28 @@ needs the sources: `git submodule update --init`.
 | `GeneratedMarshallerTest#testMapOfMapOfUUIDToJson` | JSON transcoding |
 | `GeneratedMarshallerTest#testMapOfMapToJson` | JSON transcoding |
 
+## Stream methods not ported yet
+
+Still owed; each is here with what stands in its way.
+
+| Reason | Class | Methods |
+|---|---|---|
+| primitive streams (`mapToInt`, `mapToLong`, `mapToDouble`): the port sends no operation on them, and refuses one a Java node sends | `BaseStreamTest` | `testObjCollectorIntAverager`, `testObjCollectorIntStatistics`, `testIntAllMatch`, `testIntAnyMatch`, `testIntAverage`, `testIntCollect`, `testIntCount`, `testIntFindAny`, `testIntFindFirst`, `testIntForEach`, `testIntFlatMapForEach`, `testIntForEachOrdered`, `testIntForEachCacheInjected`, `testIntForEachBiConsumer`, `testIntFlatMapObjConsumerForEach`, `testIntIterator`, `testIntSortedIterator`, `testIntFlatMapIterator`, `testIntNoneMatch`, `testIntReduce1`, `testIntReduce2`, `testIntSummaryStatistics`, `testIntToArray`, `testIntSum`, `testIntMax`, `testIntMin`, `testIntSortedSkip`, `testIntSortedLimit`, `testLongAllMatch`, `testLongAnyMatch`, `testLongAverage`, `testLongCollect`, `testLongCount`, `testLongFindAny`, `testLongFindFirst`, `testLongForEach`, `testLongFlatMapForEach`, `testLongForEachOrdered`, `testLongForEachCacheInjected`, `testLongForEachBiConsumer`, `testLongFlatMapObjConsumerForEach`, `testLongIterator`, `testLongSortedIterator`, `testLongFlatMapIterator`, `testLongNoneMatch`, `testLongReduce1`, `testLongReduce2`, `testLongSummaryStatistics`, `testLongToArray`, `testLongSum`, `testLongMax`, `testLongMin`, `testLongSortedSkip`, `testLongSortedLimit`, `testDoubleAllMatch`, `testDoubleAnyMatch`, `testDoubleAverage`, `testDoubleCollect`, `testDoubleCount`, `testDoubleFindAny`, `testDoubleFindFirst`, `testDoubleForEach`, `testDoubleFlatMapForEach`, `testDoubleForEachOrdered`, `testDoubleForEachCacheInjected`, `testDoubleForEachBiConsumer`, `testDoubleFlatMapObjConsumerForEach`, `testDoubleIterator`, `testDoubleSortedIterator`, `testDoubleFlatMapIterator`, `testDoubleNoneMatch`, `testDoubleReduce1`, `testDoubleReduce2`, `testDoubleSummaryStatistics`, `testDoubleToArray`, `testDoubleSum`, `testDoubleMax`, `testDoubleMin`, `testDoubleSortedSkip`, `testDoubleSortedLimit` |
+| a function given the cache by `CacheAware`: the port has only the `forEach` that takes the cache | `BaseStreamTest` | `testObjForEachCacheInjected`, `testObjKeySetForEachCacheInjected`, `testObjValuesForEachCacheInjected` |
+| `sorted`, `skip`, `limit` and ordered `forEach` run on the originator over an iterator; not ported | `BaseStreamTest` | `testObjSortedList`, `testObjSortedCollector`, `testObjForEachOrdered`, `testObjSortedIterator`, `testObjSortedSkipIterator`, `testObjSortedLimitIterator`, `testObjPointlessSortMap` |
+| `keySet`/`values` streams and `filterKeys`/`filterKeySegments`: the port has the entry stream only | `BaseStreamIteratorTest` | `testKeySetRemove`, `testKeySetStreamRemove`, `testValuesRemove`, `testValuesStreamRemove` |
+| `keySet`/`values` streams and `filterKeys`/`filterKeySegments`: the port has the entry stream only | `BaseStreamTest` | `testObjKeySetMax`, `testKeySetIterator`, `testKeySetMapIterator`, `testKeySetFlatMapIterator`, `testObjValuesMax`, `testObjValuesIterator`, `testValuesMapIterator`, `testValuesFlatMapIterator`, `testKeySegmentFilter`, `testKeyFilter` |
+| terminal operation not ported: `count`, `iterator`, `forEach` with the cache and the counting `collect` are | `BaseStreamTest` | `testObjAllMatch`, `testObjAnyMatch`, `testObjFindAny`, `testObjFindFirst`, `testObjMax`, `testObjMin`, `testObjNoneMatch`, `testObjReduce1`, `testObjReduce2`, `testObjReduce2WithMap`, `testObjReduce3`, `testObjToArray1`, `testObjToArray2`, `testObjMaxEmpty` |
+| a `collect` other than the counting one | `BaseStreamTest` | `testObjCollect` |
+| `forEach` with a plain consumer, which runs on the owner with no cache, and over `flatMap`: not ported | `BaseStreamTest` | `testObjForEach`, `testObjFlatMapForEach` |
+| the iteration of a `flatMap`: not ported, `count` and `collect` over one are | `BaseStreamTest` | `testObjFlatMapIterator` |
+| removal through the `keySet`, `values` and `entrySet` views and their iterators: not ported | `BaseStreamIteratorTest` | `testEntrySetRemove`, `testEntrySetStreamRemove` |
+| `KeyValueFilterConverter`, the older iteration API: not ported | `BaseStreamIteratorTest` | `testFilterAndConverterCombined` |
+| no test yet: an iteration gives the entry with its metadata | `BaseStreamIteratorTest` | `simpleTestIteratorWithMetadata` |
+| no test yet: it holds the transfer or watches the remote calls, which needs a hook the in-memory cluster lacks for streams | `DistributedStreamIteratorTest` | `testIterationDuringInitialTransfer`, `testIteratorClosedWhenPartiallyIteratedLocal`, `testStayLocalIfAllSegmentsPresentLocallyWithReHash`, `testStayLocalIfAllSegmentsPresentLocallyWithoutRehash` |
+| no test yet: a member lost while it reduces is asked again as for `count` | `DistributedStreamRehashTest` | `testNodeFailureDuringProcessingForCollect` |
+| no test yet: expired entries are left out of a stream | `BaseStreamIteratorEvictionTest` | `testExpiredEntryNotReturned` |
+
 ## Types not modelled, out of scope
 
 Wire types of 15.0.19 that the port does not read or write, and does not owe: a Keycloak 26.5.3 cluster never puts
