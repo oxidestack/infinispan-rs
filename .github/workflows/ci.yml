@@ -159,6 +159,24 @@ jobs:
           key: cargo-${{ hashFiles('Cargo.lock') }}
       - run: cargo install cargo-deny --locked --version 0.20.2 && make deny
 
+  cluster:
+    # one cluster of this port and two Infinispan 15.0.19.Final members on a REPL_SYNC cache: `make cluster`
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private }}
+    # not a job container: the job starts the members' containers itself
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read  # actions/checkout reads the repository
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: false
+      # The clustering transport and the cache this crate builds on, sibling checkouts (Cargo.toml's ../jgroups-rs and ../caffeine-rs).
+      - run: git init -q ../jgroups-rs && git -C ../jgroups-rs fetch -q --depth 1 https://github.com/oxidestack/jgroups.git "$JGROUPS_REV" && git -C ../jgroups-rs checkout -q FETCH_HEAD
+      - run: git clone --depth 1 https://github.com/oxidestack/caffeine-rs.git ../caffeine-rs
+      - run: make cluster
+
   public-check:
     # the publication gate's built-in half and its own tests; the denylist is never in CI
     if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private }}
