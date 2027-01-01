@@ -23,7 +23,7 @@ use crate::topology::jgroups_transport::{CacheRpcSink, JGroupsTopologyTransport}
 use crate::topology::messages::{ExceptionKind, Response};
 use crate::topology::node::TopologyNode;
 use crate::topology::support::BoxFuture;
-use crate::topology::testing::{PhaseConfirmingHandler, TransferHook, repl_join_info_with_timeout};
+use crate::topology::testing::{PhaseConfirmingHandler, TransferHook};
 use crate::topology::local_topology_manager::{AllowReadWritesPartitionHandling, PartitionHandling};
 use crate::topology::wire::ObjectOutput;
 use crate::remoting::transport::{TransportError, TransportTopology};
@@ -49,6 +49,10 @@ impl CacheTransport for JGroupsCacheTransport {
 
     fn invoke(&self, target: &Address, request: Vec<u8>, timeout: Duration) -> BoxFuture<'static, RpcResult> {
         self.transport.request_cache(target, request, timeout)
+    }
+
+    fn send(&self, target: &Address, request: Vec<u8>) {
+        self.transport.send_bytes(target, request);
     }
 
     fn invoke_on_all(&self, request: Vec<u8>, timeout: Duration) -> BoxFuture<'static, Vec<(Address, RpcResult)>> {
@@ -183,11 +187,13 @@ impl ClusterNode {
         Ok(Arc::new(Self { transport, node, engines, caches: Mutex::new(HashMap::new()), manager }))
     }
 
-    /// `getCache(name)` of a REPL_SYNC cache: the engine is reachable before the join, so the joiner can
+    /// `getCache(name)` of the cache `cfg` describes: the engine is reachable before the join, so the joiner can
     /// receive state while its initial transfer is awaited (as `ReplCluster::start_cache_with`).
     pub async fn start_cache(&self, cfg: CacheConfig) -> Result<(Cache, Arc<PhaseConfirmingHandler>), TopologyError> {
         let name = cfg.name.clone();
         check_cache_name(&name).map_err(|e| TopologyError(e.to_string()))?;
+        cfg.check().map_err(TopologyError)?;
+        let join_info = cfg.join_info(self.node.ltm.persistent_uuid());
         let transport = Arc::new(JGroupsCacheTransport { transport: self.transport.clone() });
         let distribution = DistributionManager::new();
         let dist = distribution.clone();
@@ -202,7 +208,7 @@ impl ClusterNode {
         let handler = PhaseConfirmingHandler::new(&name, &self.node.ltm, self.node.address());
         handler.set_transfer_hook(Arc::new(ManagerHook(manager)));
         let phm: Arc<dyn PartitionHandling> = AllowReadWritesPartitionHandling::new();
-        if let Err(e) = self.node.ltm.join(&name, repl_join_info_with_timeout(self.node.ltm.persistent_uuid(), st_timeout), handler.clone(), phm).await {
+        if let Err(e) = self.node.ltm.join(&name, join_info, handler.clone(), phm).await {
             self.engines.lock().unwrap().remove(&name);
             return Err(e);
         }

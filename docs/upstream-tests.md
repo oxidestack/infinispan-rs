@@ -243,7 +243,7 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/DistSkipRemoteLookupTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/DistStorePreloadTest` | out | - | persistence stores |
 | `core/distribution/DistStoreTxDisjointSetTest` | out | - | persistence stores |
-| `core/distribution/DistSyncFuncTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/DistSyncFuncTest` | in | partial 12/16 | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/DistSyncL1FuncTest` | out | - | L1 cache |
 | `core/distribution/DistSyncL1PassivationFuncTest` | out | - | persistence stores |
 | `core/distribution/DistSyncL1PessimisticFuncTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
@@ -277,7 +277,7 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/TestAddress` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/distribution/TestTopologyAwareAddress` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/distribution/TriangleExceptionDuringMarshallingTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/distribution/TriangleOrderManagerTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/TriangleOrderManagerTest` | in | ported | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/UnicastInvalidationFuncTest` | out | - | L1 cache |
 | `core/distribution/UnknownCacheStartTest` | in | not yet | cache manager and cache configuration |
 | `core/distribution/ZeroCapacityAdministrationTest` | out | - | cluster-wide cache administration at run time |

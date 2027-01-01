@@ -24,6 +24,8 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
   `v14`; `BiFunctionMapper.function` is a `UserValue`, and `CacheConfig` has a `schema` field.
 - `ConsistentHash` has a `Distributed` variant, `as_replicated` returns an `Option`, `ConsistentHashFactoryKind` has
   `TopologyAwareSync` and `Default`, and `DefaultConsistentHash::locate_owners_for_segment` returns an `Owners` view.
+- `CacheConfig` has the fields `mode`, `num_owners`, `capacity_factor` and `groups`, `CacheTransport` a required
+  `send` method, and `CacheRpcPayload` the variants `BackupWrite` and `Ack`.
 - The write commands, `InternalCacheEntry` and `InternalCacheValue` have an `internal_metadata` field.
 
 ### Features

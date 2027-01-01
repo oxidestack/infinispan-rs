@@ -1,0 +1,295 @@
+//! The triangle write path of a `DIST_SYNC` cache over the in-memory cluster: which commands travel where, the order
+//! a backup applies them in, and what a member leaving in the middle of a write does.
+
+use std::borrow::Cow;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use infinispan::cache::testing::{Intercepted, ReplCluster, RpcInterceptor};
+use infinispan::ch::address::Address;
+use infinispan::ch::key_partitioner::Grouper;
+use infinispan::commands::object::CacheObject;
+use infinispan::commands::rpc::{CacheRpcCommand, CacheRpcPayload};
+use infinispan::commands::triangle::{AckResult, BackupOperation};
+use infinispan::topology::support::BoxFuture;
+use tokio::sync::Semaphore;
+
+mod common_dist_cache;
+use common_dist_cache::*;
+
+async fn cluster() -> Arc<ReplCluster> {
+    Arc::new(ReplCluster::start_with(3, &[CACHE], |c| c.distributed(2)).await)
+}
+
+/// A key whose primary owner is node `primary` and whose backup is node `backup`, the `n`th such.
+fn key_owned_by(c: &ReplCluster, primary: usize, backup: usize, n: usize) -> String {
+    let (a, b) = (c.address(primary), c.address(backup));
+    (0..)
+        .map(|i| format!("key{i}"))
+        .filter(|k| {
+            let engine = c.cache(0, CACHE).engine().clone();
+            let (_, owners) = engine.owners_of(&s(k)).unwrap();
+            owners == [a.clone(), b.clone()]
+        })
+        .nth(n)
+        .unwrap()
+}
+
+/// Records every cache command between nodes, and holds back the first backup write of one key until released (a
+/// retried write's backup passes).
+struct Record {
+    c: Arc<ReplCluster>,
+    seen: Mutex<Vec<(usize, usize, &'static str)>>,
+    hold: Option<String>,
+    held: Semaphore,
+    taken: AtomicBool,
+    release: Arc<Semaphore>,
+}
+
+impl Record {
+    fn install(c: &Arc<ReplCluster>, hold: Option<&str>) -> Arc<Self> {
+        let r = Arc::new(Self { c: c.clone(), seen: Mutex::default(), hold: hold.map(str::to_owned), held: Semaphore::new(0), taken: AtomicBool::new(false), release: Arc::new(Semaphore::new(0)) });
+        c.set_interceptor(Some(r.clone()));
+        r
+    }
+
+    fn seen(&self) -> Vec<(usize, usize, &'static str)> {
+        self.seen.lock().unwrap().clone()
+    }
+
+    /// Waits until a backup write of the held key is in flight.
+    async fn holding(&self) {
+        self.held.acquire().await.unwrap().forget();
+    }
+
+    fn release(&self) {
+        self.release.add_permits(1000);
+    }
+}
+
+impl RpcInterceptor for Record {
+    fn intercept(&self, from: &Address, to: &Address, command: &CacheRpcCommand) -> BoxFuture<'static, Intercepted> {
+        let (kind, hold) = match &command.payload {
+            CacheRpcPayload::Single(_) => ("single", false),
+            CacheRpcPayload::ClusteredGet(_) => ("get", false),
+            CacheRpcPayload::BackupWrite(b) => {
+                let key = match &b.operation {
+                    BackupOperation::Write { key, .. } | BackupOperation::Remove { key, .. } => Some(key),
+                    _ => None,
+                };
+                ("backup", self.hold.as_deref().is_some_and(|h| key.is_some_and(|k| k.as_str() == Some(h))))
+            }
+            CacheRpcPayload::Ack(a) => (if matches!(a.result, AckResult::Applied { .. }) { "ack" } else { "failure" }, false),
+            _ => return Box::pin(async { Intercepted::Deliver }),
+        };
+        self.seen.lock().unwrap().push((self.c.index_of(from), self.c.index_of(to), kind));
+        if !hold || self.taken.swap(true, Ordering::SeqCst) {
+            return Box::pin(async { Intercepted::Deliver });
+        }
+        self.held.add_permits(1);
+        let release = self.release.clone();
+        Box::pin(async move {
+            release.acquire().await.unwrap().forget();
+            Intercepted::Deliver
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_originator_decides_which_commands_travel() {
+    let c = cluster().await;
+    let key = key_owned_by(&c, 0, 1, 0);
+    for (origin, expected) in [
+        // the primary: a backup write, and the backup's ack back
+        (0, vec![(0, 1, "backup"), (1, 0, "ack")]),
+        // the backup: the write to the primary, and no ack on the wire from itself
+        (1, vec![(1, 0, "single"), (0, 1, "backup")]),
+        // a node that owns nothing: the triangle
+        (2, vec![(2, 0, "single"), (0, 1, "backup"), (1, 2, "ack")]),
+    ] {
+        let record = Record::install(&c, None);
+        c.cache(origin, CACHE).with_flags(infinispan::commands::write::flags::IGNORE_RETURN_VALUES).put(&s(&key), &s("v")).await.unwrap();
+        assert_eq!(record.seen(), expected, "originator {origin}");
+        c.set_interceptor(None);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_waits_for_its_backups_ack() {
+    let c = cluster().await;
+    for origin in 0..3 {
+        let key = key_owned_by(&c, 0, 1, origin);
+        let record = Record::install(&c, Some(&key));
+        let cache = c.cache(origin, CACHE);
+        let k = s(&key);
+        let write = tokio::spawn(async move { cache.put(&k, &s("v")).await });
+        record.holding().await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!write.is_finished(), "originator {origin} did not wait");
+        record.release();
+        write.await.unwrap().unwrap();
+        assert_eq!(c.cache(1, CACHE).engine().local_get(&s(&key)), Some(s("v")));
+        c.set_interceptor(None);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_applies_a_segments_writes_in_the_primarys_order() {
+    let c = cluster().await;
+    let first = key_owned_by(&c, 0, 1, 0);
+    let segment = |k: &str| c.cache(0, CACHE).engine().segment_of(&s(k)).unwrap();
+    // another key of the same segment
+    let second = (0..).map(|i| format!("other{i}")).find(|k| segment(k) == segment(&first)).unwrap();
+    let record = Record::install(&c, Some(&first));
+    let (cache, k) = (c.cache(0, CACHE), s(&first));
+    let slow = tokio::spawn(async move { cache.put(&k, &s("1")).await });
+    record.holding().await;
+    let (cache, k) = (c.cache(0, CACHE), s(&second));
+    let fast = tokio::spawn(async move { cache.put(&k, &s("2")).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(c.cache(1, CACHE).engine().local_get(&s(&second)), None, "applied before the write numbered ahead of it");
+    assert!(!fast.is_finished());
+    record.release();
+    slow.await.unwrap().unwrap();
+    fast.await.unwrap().unwrap();
+    assert_eq!(c.cache(1, CACHE).engine().local_get(&s(&second)), Some(s("2")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remove_of_a_missing_key_returns_from_every_originator() {
+    let c = cluster().await;
+    let key = key_owned_by(&c, 0, 1, 0);
+    for origin in 0..3 {
+        let removed = tokio::time::timeout(Duration::from_secs(5), c.cache(origin, CACHE).remove(&s(&key))).await;
+        assert_eq!(removed.expect("no ack was lost").unwrap(), None, "originator {origin}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_that_leaves_in_the_middle_of_a_write_is_not_waited_for() {
+    for origin in [0, 2] {
+        let c = cluster().await;
+        let key = key_owned_by(&c, 0, 1, 0);
+        let record = Record::install(&c, Some(&key));
+        let (cache, k) = (c.cache(origin, CACHE), s(&key));
+        let write = tokio::spawn(async move { cache.put(&k, &s("v")).await });
+        record.holding().await;
+        c.kill_node(1);
+        write.await.unwrap().unwrap();
+        record.release();
+        c.nodes.wait_for_no_rebalance(&[0, 2], CACHE, Duration::from_secs(20)).await.unwrap();
+        c.wait_for_engines(Duration::from_secs(20)).await;
+        for node in [0, 2] {
+            eventually("both survivors own the key", || c.cache(node, CACHE).engine().local_get(&s(&key)) == Some(s("v"))).await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_whose_primary_dies_is_retried_on_the_next_one() {
+    for origin in [1, 2] {
+        let c = cluster().await;
+        let key = key_owned_by(&c, 0, 1, 0);
+        let record = Record::install(&c, Some(&key));
+        let (cache, k) = (c.cache(origin, CACHE), s(&key));
+        let write = tokio::spawn(async move { cache.put(&k, &s("v")).await });
+        record.holding().await;
+        c.kill_node(0);
+        record.release();
+        write.await.unwrap().unwrap();
+        c.nodes.wait_for_no_rebalance(&[1, 2], CACHE, Duration::from_secs(20)).await.unwrap();
+        c.wait_for_engines(Duration::from_secs(20)).await;
+        for node in [1, 2] {
+            eventually("both survivors own the key", || c.cache(node, CACHE).engine().local_get(&s(&key)) == Some(s("v"))).await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_owner_keeps_one_copy_and_every_node_reads_and_writes_it() {
+    let c = ReplCluster::start_with(3, &[CACHE], |c| c.distributed(1)).await;
+    for i in 0..60 {
+        c.cache(i % 3, CACHE).put(&s(&format!("k{i}")), &s(&i.to_string())).await.unwrap();
+    }
+    assert_eq!((0..3).map(|n| c.cache(n, CACHE).size()).sum::<usize>(), 60);
+    for i in 0..60 {
+        for node in 0..3 {
+            assert_eq!(c.cache(node, CACHE).get(&s(&format!("k{i}"))).await.unwrap(), Some(s(&i.to_string())));
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn joins_and_leaves_lose_no_entry() {
+    let c = ReplCluster::start_with(2, &[CACHE], |c| c.distributed(2)).await;
+    let write = async |node: usize, from: usize| {
+        for i in from..from + 100 {
+            c.cache(node, CACHE).put(&s(&format!("k{i}")), &s(&i.to_string())).await.unwrap();
+        }
+    };
+    let holds = async |nodes: &[usize], n: usize| {
+        c.nodes.wait_for_no_rebalance(nodes, CACHE, Duration::from_secs(20)).await.unwrap();
+        c.wait_for_engines(Duration::from_secs(20)).await;
+        eventually("two copies of every entry, no stale one", || nodes.iter().map(|i| c.cache(*i, CACHE).size()).sum::<usize>() == 2 * n).await;
+        for &node in nodes {
+            for i in 0..n {
+                assert_eq!(c.cache(node, CACHE).get(&s(&format!("k{i}"))).await.unwrap(), Some(s(&i.to_string())), "node {node} k{i}");
+            }
+        }
+    };
+    write(0, 0).await;
+    let third = c.add_node_and_join(&[CACHE], |cfg| cfg.distributed(2)).await;
+    holds(&[0, 1, third], 100).await;
+    write(third, 100).await;
+    let fourth = c.add_node_and_join(&[CACHE], |cfg| cfg.distributed(2)).await;
+    holds(&[0, 1, third, fourth], 200).await;
+    c.kill_node(0);
+    holds(&[1, third, fourth], 200).await;
+    c.stop_cache(third, CACHE).await;
+    holds(&[1, fourth], 200).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_with_no_capacity_owns_nothing_and_reads_and_writes_everything() {
+    let c = ReplCluster::start_with(2, &[CACHE], |c| c.distributed(2)).await;
+    let zero = c.add_node_and_join(&[CACHE], |mut cfg| {
+        cfg.capacity_factor = 0.0;
+        cfg.distributed(2)
+    }).await;
+    c.nodes.wait_for_no_rebalance(&[0, 1, zero], CACHE, Duration::from_secs(20)).await.unwrap();
+    c.wait_for_engines(Duration::from_secs(20)).await;
+    for i in 0..50 {
+        let key = s(&format!("k{i}"));
+        assert!(!owners(&c, 0, &key).contains(&zero));
+        c.cache(zero, CACHE).put(&key, &s("v")).await.unwrap();
+        assert_eq!(c.cache(zero, CACHE).get(&key).await.unwrap(), Some(s("v")));
+        assert_eq!(c.cache(zero, CACHE).engine().local_get(&key), None);
+    }
+    assert_eq!((c.cache(0, CACHE).size(), c.cache(1, CACHE).size()), (50, 50));
+}
+
+/// `GroupingPartitioner`: with groups enabled, a key is where its group is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grouped_key_is_on_its_groups_owners() {
+    let c = ReplCluster::start_with(3, &[CACHE], |c| c.distributed(2).with_groups(vec![Arc::new(Prefix)])).await;
+    for i in 0..30 {
+        let key = s(&format!("g{}:{i}", i % 3));
+        let group = s(&format!("g{}", i % 3));
+        let engine = c.cache(0, CACHE).engine().clone();
+        assert_eq!(engine.segment_of(&key).unwrap(), engine.segment_of(&group).unwrap());
+        c.cache(i % 3, CACHE).put(&key, &s("v")).await.unwrap();
+        for node in 0..3 {
+            assert_eq!(c.cache(node, CACHE).engine().local_get(&key).is_some(), owners(&c, 0, &group).contains(&node), "node {node} group {i}");
+        }
+    }
+}
+
+/// The group of `group:anything` is `group`.
+struct Prefix;
+
+impl Grouper<CacheObject> for Prefix {
+    fn compute_group<'a>(&self, key: &'a CacheObject, group: Option<Cow<'a, str>>) -> Option<Cow<'a, str>> {
+        key.as_str().and_then(|k| k.split_once(':')).map(|(g, _)| Cow::Borrowed(g)).or(group)
+    }
+}

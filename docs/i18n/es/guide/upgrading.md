@@ -49,6 +49,10 @@ Infinispan 14.0.35 se queda en `0.1.x`.
   `match` sobre el hash o llame a los métodos que `ConsistentHash` ofrece para ambas clases. `ConsistentHashFactoryKind`
   tiene `TopologyAwareSync` y `Default`, y `DefaultConsistentHash::locate_owners_for_segment` devuelve una vista
   `Owners` en lugar de un slice. El compilador señala cada lugar.
+- `CacheConfig` tiene los campos `mode`, `num_owners`, `capacity_factor` y `groups`, y `CacheTransport` un método
+  obligatorio `send` (una orden sin respuesta). Construya un `CacheConfig` con `CacheConfig::new` y cambie lo que
+  necesite, y añada `send` a su propio transporte; el compilador señala cada lugar. `CacheRpcPayload` tiene las
+  variantes `BackupWrite` y `Ack`.
 
 ### Deprecated
 

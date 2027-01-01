@@ -189,6 +189,8 @@ impl StateConsumer {
         self.distribution.set_cache_topology(topology.clone());
         self.lock.notify_topology_installed(topology.topology_id);
 
+        self.env.members_changed(new_write_ch.members());
+
         // fetch data segments from other owners
         if !start_conflict_resolution {
             let mut added = IntSet::new();

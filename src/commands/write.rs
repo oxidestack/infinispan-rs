@@ -158,7 +158,7 @@ impl CommandInvocationId {
 }
 
 impl ObjectOutput {
-    fn write_invocation_id(&mut self, id: &CommandInvocationId) {
+    pub(crate) fn write_invocation_id(&mut self, id: &CommandInvocationId) {
         match &id.address {
             Some(a) => self.write_address(a),
             None => self.write_null(),
@@ -172,7 +172,7 @@ impl ObjectOutput {
 }
 
 impl ObjectInput<'_> {
-    fn read_invocation_id(&mut self) -> Result<CommandInvocationId> {
+    pub(crate) fn read_invocation_id(&mut self) -> Result<CommandInvocationId> {
         let mut peek = self.r;
         let address = if peek.read_unsigned_byte()? == ID_NULL {
             self.r.read_unsigned_byte()?;

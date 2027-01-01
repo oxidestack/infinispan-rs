@@ -49,6 +49,10 @@
   `ConsistentHashFactoryKind` добавлены `TopologyAwareSync` и `Default`, а
   `DefaultConsistentHash::locate_owners_for_segment` возвращает представление `Owners` вместо среза. Компилятор укажет
   каждое такое место.
+- У `CacheConfig` появились поля `mode`, `num_owners`, `capacity_factor` и `groups`, а у `CacheTransport` —
+  обязательный метод `send` (команда без ответа). Создавайте `CacheConfig` через `CacheConfig::new` и меняйте нужное, а
+  в свой транспорт добавьте `send`; компилятор укажет каждое такое место. У `CacheRpcPayload` появились варианты
+  `BackupWrite` и `Ack`.
 
 ### Deprecated
 

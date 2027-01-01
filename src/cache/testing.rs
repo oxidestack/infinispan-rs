@@ -145,6 +145,13 @@ impl CacheTransport for MemTransport {
         deliver(self.net.clone(), self.cache.clone(), self.me.clone(), target.clone(), request, timeout)
     }
 
+    fn send(&self, target: &Address, request: Vec<u8>) {
+        let sent = deliver(self.net.clone(), self.cache.clone(), self.me.clone(), target.clone(), request, Duration::from_secs(30));
+        tokio::spawn(async move {
+            let _ = sent.await;
+        });
+    }
+
     fn invoke_on_all(&self, request: Vec<u8>, timeout: Duration) -> BoxFuture<'static, Vec<(Address, Result<Option<Response>, RemoteError>)>> {
         let targets: Vec<Address> = self.members().into_iter().filter(|a| *a != self.me).collect();
         let net = self.net.clone();
@@ -265,6 +272,8 @@ impl ReplCluster {
         // before `StateTransferManager.start` sends the join request: the joiner must be able to receive
         // state while its `getCache` is still waiting for the initial transfer.
         check_cache_name(&cfg.name).map_err(|e| TopologyError(e.to_string()))?;
+        cfg.check().map_err(TopologyError)?;
+        let join = cfg.clone();
         let transport = Arc::new(MemTransport { net: self.net.clone(), idx, me: self.nodes.address(idx), cache: name.to_string() });
         let distribution = DistributionManager::new();
         let dist = distribution.clone();
@@ -280,7 +289,7 @@ impl ReplCluster {
         engine.set_state_transfer(manager.clone());
         self.net.engines.lock().unwrap().insert((name.to_string(), self.nodes.address(idx)), engine.clone());
         let hook: Arc<dyn TransferHook> = Arc::new(ManagerHook(manager));
-        if let Err(e) = self.nodes.start_cache_hooked_with_timeout(idx, name, Some(hook), await_initial, st_timeout).await {
+        if let Err(e) = self.nodes.start_cache_joining(idx, name, join.join_info(self.nodes.persistent_uuid(idx)), Some(hook), await_initial, st_timeout).await {
             self.net.engines.lock().unwrap().remove(&(name.to_string(), self.nodes.address(idx)));
             return Err(e);
         }

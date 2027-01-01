@@ -46,6 +46,10 @@ Infinispan 14.0.35 stays on `0.1.x`.
   hash, or call the methods `ConsistentHash` has for both kinds. `ConsistentHashFactoryKind` has `TopologyAwareSync`
   and `Default`, and `DefaultConsistentHash::locate_owners_for_segment` returns an `Owners` view instead of a slice.
   The compiler points at each place.
+- `CacheConfig` has the fields `mode`, `num_owners`, `capacity_factor` and `groups`, and `CacheTransport` a required
+  `send` method (a command that gets no answer). Build a `CacheConfig` with `CacheConfig::new` and change what you
+  need, and add `send` to your own transport; the compiler points at each place. `CacheRpcPayload` has the variants
+  `BackupWrite` and `Ack`.
 
 ### Deprecated
 

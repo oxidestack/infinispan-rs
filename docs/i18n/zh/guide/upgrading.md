@@ -40,6 +40,9 @@ Infinispan 15.0.19.Final 与 ProtoStream 5.0.14.Final 的移植。它在 `v15` �
 - `ConsistentHash` 新增了 `Distributed` 变体，`ConsistentHash::as_replicated` 现在返回 `Option`：请对哈希做模式匹配，
   或调用 `ConsistentHash` 为两种哈希提供的方法。`ConsistentHashFactoryKind` 新增了 `TopologyAwareSync` 和 `Default`，
   `DefaultConsistentHash::locate_owners_for_segment` 返回 `Owners` 视图而不再是切片。编译器会指出每一处。
+- `CacheConfig` 新增了字段 `mode`、`num_owners`、`capacity_factor` 和 `groups`，`CacheTransport` 新增了必须实现的方法
+  `send`（不需要应答的命令）。请用 `CacheConfig::new` 创建 `CacheConfig` 再修改所需的值，并在自己的传输实现中加上 `send`；
+  编译器会指出每一处。`CacheRpcPayload` 新增了变体 `BackupWrite` 和 `Ack`。
 
 ### Deprecated
 

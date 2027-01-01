@@ -526,3 +526,34 @@ cluster_executor_wire::an_unregistered_operation_is_refused_as_java_refuses_it	o
 cluster_executor_wire::java_answers	own	-	-
 cluster_executor_wire::an_operation_in_the_wrong_role_is_a_class_cast_exception	own	-	-
 cluster_executor_wire::a_damaged_command_is_answered_with_an_exception	own	-	-
+dist_sync_func_test::test_location_consensus	adapted	DistSyncFuncTest#testLocationConsensus	fixed keys instead of random ones
+dist_sync_func_test::test_basic_distribution	adapted	DistSyncFuncTest#testBasicDistribution	the L1 part is not run
+dist_sync_func_test::test_put_from_non_owner	ported	DistSyncFuncTest#testPutFromNonOwner	-
+dist_sync_func_test::test_put_if_absent_from_non_owner	ported	DistSyncFuncTest#testPutIfAbsentFromNonOwner	-
+dist_sync_func_test::test_remove_from_non_owner	ported	DistSyncFuncTest#testRemoveFromNonOwner	-
+dist_sync_func_test::test_conditional_remove_from_non_owner	ported	DistSyncFuncTest#testConditionalRemoveFromNonOwner	-
+dist_sync_func_test::test_replace_from_non_owner	ported	DistSyncFuncTest#testReplaceFromNonOwner	-
+dist_sync_func_test::test_conditional_replace_from_non_owner	ported	DistSyncFuncTest#testConditionalReplaceFromNonOwner	-
+dist_sync_func_test::test_clear	ported	DistSyncFuncTest#testClear	-
+dist_sync_func_test::test_key_value_entry_collections	adapted	DistSyncFuncTest#testKeyValueEntryCollections	compares the keys a node holds with the ones it owns
+dist_sync_func_test::test_compute_from_non_owner	adapted	DistSyncFuncTest#testComputeFromNonOwner	registered functions of a schema instead of lambdas
+dist_sync_func_test::test_compute_if_present_from_non_owner	adapted	DistSyncFuncTest#testComputeIfPresentFromNonOwner	registered functions of a schema instead of lambdas
+triangle_order_manager_test::test_invalid_topology_id	ported	TriangleOrderManagerTest#testInvalidTopologyId	-
+triangle_order_manager_test::test_sequence	ported	TriangleOrderManagerTest#testSequence	-
+triangle_order_manager_test::test_sequence_with_topology_change	ported	TriangleOrderManagerTest#testSequenceWithTopologyChange	-
+triangle_order_manager_test::test_deliver_order	ported	TriangleOrderManagerTest#testDeliverOrder	-
+triangle_order_manager_test::test_unblock_old_topology	ported	TriangleOrderManagerTest#testUnblockOldTopology	-
+dist_write_path::the_originator_decides_which_commands_travel	own	-	-
+dist_write_path::a_write_waits_for_its_backups_ack	own	-	-
+dist_write_path::a_backup_applies_a_segments_writes_in_the_primarys_order	own	-	-
+dist_write_path::a_remove_of_a_missing_key_returns_from_every_originator	own	-	-
+dist_write_path::a_backup_that_leaves_in_the_middle_of_a_write_is_not_waited_for	own	-	-
+dist_write_path::a_write_whose_primary_dies_is_retried_on_the_next_one	own	-	-
+dist_write_path::one_owner_keeps_one_copy_and_every_node_reads_and_writes_it	own	-	-
+dist_write_path::joins_and_leaves_lose_no_entry	own	-	-
+dist_write_path::a_node_with_no_capacity_owns_nothing_and_reads_and_writes_everything	own	-	-
+dist_write_path::a_grouped_key_is_on_its_groups_owners	own	-	-
+dist_triangle_wire::acks	own	-	-
+dist_triangle_wire::backup_writes_of_every_single_key_operation	own	-	-
+lib::cache::triangle::tests::a_write_is_done_when_every_backup_acked_in_its_topology_or_left	own	-	-
+lib::cache::triangle::tests::a_failure_ends_the_wait_and_a_dropped_wait_leaves_a_retry_alone	own	-	-

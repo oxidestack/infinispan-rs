@@ -35,6 +35,8 @@ impl CacheTransport for Scripted {
         let next = self.0.lock().unwrap().remove(0);
         Box::pin(async move { next })
     }
+    fn send(&self, _target: &Address, _request: Vec<u8>) {}
+
     fn invoke_on_all(&self, _: Vec<u8>, _: Duration) -> BoxFuture<'static, Vec<(Address, RpcResult)>> {
         Box::pin(async { Vec::new() })
     }

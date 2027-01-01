@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Regenerates tests/vectors/dist_*.hex (consistent hashes, their wire form, join information and topologies, key segments) by running the unmodified
+# Regenerates tests/vectors/dist_*.hex (consistent hashes, their wire form, join information and topologies, key segments,
+# the commands of the triangle write path) by running the unmodified
 # infinispan-core 15.0.19.Final jars in a JDK + Maven container. Needs Docker; no MockServer sources.
 #
 # Usage: upstream-tools/generate-distribution-vectors.sh [--check]
@@ -31,7 +32,7 @@ javac -encoding UTF-8 -cp "$WORK/libs/*" -d "$WORK/cls" \
   "$ROOT"/upstream-tools/distribution-vectors/src/gen/*.java "$GEN/Salt.java" "$GEN/Marshal.java"
 
 status=0
-for pair in DistChVectorGen:dist_ch DistWireVectorGen:dist_wire DistKeyVectorGen:dist_keys DistTopologyVectorGen:dist_topology; do
+for pair in DistChVectorGen:dist_ch DistWireVectorGen:dist_wire DistKeyVectorGen:dist_keys DistTopologyVectorGen:dist_topology TriangleVectorGen:dist_triangle; do
   file="${pair#*:}.hex"
   java -Djava.util.logging.config.file=/dev/null -cp "$WORK/cls:$WORK/libs/*" "gen.${pair%:*}" "$OUT/$file" >/dev/null
   if [[ "${1:-}" == "--check" ]]; then
