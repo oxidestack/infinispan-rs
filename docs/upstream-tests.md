@@ -570,7 +570,7 @@ needs the sources: `git submodule update --init`.
 | `core/marshall/ServiceLoadSerializationContextInitializerTest` | in | not yet | user marshaller and schema registration |
 | `core/marshall/StoreAsBinaryConfigTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |
 | `core/marshall/TestObjectStreamMarshaller` | out | - | shared base or helper of other classes, no test method of its own |
-| `core/marshall/VersionAwareMarshallerTest` | in | partial 12/26 | wire marshalling (GlobalMarshaller, externalizers, encodings) |
+| `core/marshall/VersionAwareMarshallerTest` | in | adapted | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `core/marshall/core/ExternalizerConfigurationValidationTest` | out | - | advanced externalizers, the Java-only extension point that ProtoStream schemas replace |
 | `core/marshall/core/PrimitivesTest` | in | partial 1/2 | wire marshalling (GlobalMarshaller, externalizers, encodings) |
 | `core/marshall/core/StoreAsBinaryTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |
@@ -1426,6 +1426,20 @@ needs the sources: `git submodule update --init`.
 | `VersionAwareMarshallerTest#testGlobalTransactionMarshalling` | needs transactions |
 | `VersionAwareMarshallerTest#testListMarshalling` | needs transactions |
 | `VersionAwareMarshallerTest#testMapMarshalling` | needs transactions |
+| `VersionAwareMarshallerTest#testSetMarshalling` | a Java collection as a value: Keycloak's values are ProtoStream messages |
+| `VersionAwareMarshallerTest#testConcurrentHashMap` | a Java collection as a value: Keycloak's values are ProtoStream messages |
+| `VersionAwareMarshallerTest#testListArray` | a Java collection as a value: Keycloak's values are ProtoStream messages |
+| `VersionAwareMarshallerTest#testSingletonListMarshalling` | needs transactions |
+| `VersionAwareMarshallerTest#testFlagMarshalling` | a `Flag` as an object: commands carry flags as a long bit set |
+| `VersionAwareMarshallerTest#testSingleFlagMarshalling` | a `Flag` as an object: commands carry flags as a long bit set |
+| `VersionAwareMarshallerTest#testEnumSetSingleElementMarshalling` | an `EnumSet` as an object: commands carry flags as a long bit set |
+| `VersionAwareMarshallerTest#testEnumSetMultiElementMarshalling` | an `EnumSet` as an object: commands carry flags as a long bit set |
+| `VersionAwareMarshallerTest#testNonMarshallable` | a value that cannot be marshalled cannot be expressed: `CacheObject` is a closed type |
+| `VersionAwareMarshallerTest#testNestedNonMarshallable` | a value that cannot be marshalled cannot be expressed: `CacheObject` is a closed type |
+| `VersionAwareMarshallerTest#testIsMarshallableSerializableWithAnnotation` | externalizers of user Java classes |
+| `VersionAwareMarshallerTest#testSerializableWithAnnotation` | externalizers of user Java classes |
+| `VersionAwareMarshallerTest#testErrorUnmarshalling` | externalizers of user Java classes |
+| `VersionAwareMarshallerTest#testExternalAndInternalWithOffset` | externalizers of user Java classes |
 | `RehashTestBase#testTransactional` | needs transactions |
 | `RehashTestBase#testTransactionalStress` | needs transactions |
 | `KeyLockTest#testByteArrayStrippedLockTx` | needs transactions |
@@ -1464,3 +1478,18 @@ needs the sources: `git submodule update --init`.
 | `SerializationContextImplTest#testEnumConstantNameClashesWithOtherType1` | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
 | `SerializationContextImplTest#testEnumConstantNameClashesWithOtherType2` | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
 | `SerializationContextImplTest#testEnumConstantNameClashesWithOtherType3` | the .proto parser, descriptors and schema tools: no schema is parsed at run time, codecs are written in Rust |
+
+## Types not modelled, out of scope
+
+Wire types of 15.0.19 that the port does not read or write, and does not owe: a Keycloak 26.5.3 cluster never puts
+them on the wire between its nodes. Keycloak's clustered caches are `DIST_SYNC` and `REPL_SYNC` without transactions
+(`CacheConfigurator.getCacheConfiguration`), and its values are ProtoStream messages (`Marshalling`).
+
+| Type | Why no Keycloak node sends it |
+|---|---|
+| Transactions: `GlobalTransaction`, prepare, commit, rollback and lock commands, `WriteSkewException` | only the local revision caches and the configuration of caches on an external server are transactional |
+| `InvalidateCommand` | invalidation mode and L1, neither of which Keycloak configures |
+| `InvalidateL1Command` | L1 is not configured |
+| `GetKeyValueCommand` | runs on the node that reads; a remote read is a `ClusteredGetCommand` |
+| `Flag` and `EnumSet` objects | a command carries its flags as a long bit set |
+| Java arrays other than `byte[]` inside a Java serialization stream | Keycloak does not use Java serialization for keys or values |
