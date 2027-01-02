@@ -33,7 +33,7 @@ fn every_recorded_frame_is_read_and_written_back() {
             assert_eq!(out.into_bytes(), bytes, "{label}");
         }
     }
-    assert_eq!(commands, 17);
+    assert_eq!(commands, 33);
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn the_recorded_frames_say_what_java_was_asked() {
     assert!(matches!(r.ops[..], [StreamOp::Map(_), StreamOp::FlatMap(_)]));
     assert!(matches!(r.reducer, Reducer::GroupAndCount(_)));
     let ResponseValue::Reduced(groups) = answer("collect/SegmentPublisherResult") else { panic!() };
-    assert!(matches!(&groups.value, Reduced::Groups(g) if g.len() == 6), "{groups:?}");
+    assert!(matches!(&groups.value, Reduced::Groups(g) if g.len() == 8), "{groups:?}");
     let ResponseValue::Reduced(count) = answer("count/SegmentPublisherResult") else { panic!() };
-    assert_eq!(count.value, Reduced::Count(2));
+    assert_eq!(count.value, Reduced::Count(8));
 }
