@@ -15,6 +15,8 @@ After a member is killed it prints how long it took until every survivor had ins
 Every member answers one line per command (ClusterMember.java and examples/cluster_node.rs):
   put|compute <key> <value>, remove <key>  -> OK <previous or new value|null>
   alien <key>  -> OK refused <type id>, for a value of a type another member's schema lacks
+  reload, seen, fail <message>, alienfn  -> OK <every member's answer or failure, sorted, joined with ;>
+  record <text>  -> OK, once a Runnable ran on every member
   get <key> -> VALUE <value|null>          fill <prefix> <n> -> OK          check <prefix> <n> -> BAD <count>
   size -> SIZE <local entries>             topology -> TOPOLOGY <id> <phase> <members> <owners hash>
   view -> VIEW <members of the cluster view>
@@ -221,6 +223,20 @@ class Cluster:
             self.members[name].expect(f"alien alien-{name}", f"OK refused {type_id}")
         self.step("messages and a bi-function of the application's schema cross every member, unknown types do not")
 
+    def executor(self):
+        """The cluster executor from each member: Keycloak's certificate reload and a Runnable run on every member,
+        a function's answers and failures return, and a function type a receiver lacks is refused by it."""
+        names = sorted(self.members)
+        for name, member in self.members.items():
+            member.expect("reload", "OK " + ";".join("null" for _ in names))
+            member.expect(f"record from-{name}", "OK")
+            member.expect("seen", "OK " + ";".join(f"{n}=reload,from-{name}" for n in names))
+            member.expect("fail boom", "OK " + ";".join("IllegalStateException:boom" for _ in names))
+        # a member does not decode its own submission: only the others' schemas count
+        self.members["java1"].expect("alienfn", "OK null;null;unknown:100013")
+        self.members["rs"].expect("alienfn", "OK null;unknown:100014;unknown:100014")
+        self.step("the cluster executor ran functions and a runnable between every member")
+
     def step(self, what):
         topology = self.verify()
         self.exchange()
@@ -238,6 +254,7 @@ def scenario(cluster):
     cluster.start("java2")
     cluster.step("a Java member joined")
     cluster.schema()
+    cluster.executor()
     cluster.leave("java2")
     cluster.step("a Java member left")
     cluster.start("java2")

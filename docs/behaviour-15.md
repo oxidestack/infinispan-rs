@@ -55,11 +55,28 @@ Re-read at 15.0.19: `AbstractClusterListenerTest` gains the three `testRemoveCon
 delaying the state response, and asserts the same. The other changes to ported classes under `core` are test plumbing
 (interceptor registration, constructor arguments, Java syntax).
 
+## The cluster executor
+
+`manager/ClusterExecutor` and `manager/impl/` are ported as `manager::ClusterExecutor`, with
+`ReplicableRunnableCommand` and `ReplicableManagerFunctionCommand` byte for byte
+(`tests/vectors/cluster_executor.hex`). What is not as in Java:
+
+| Java | Here |
+|---|---|
+| a submitted object runs itself, and may be a serialized lambda | it is a message of the application's schema, registered as a `ManagerFunction` or a `Runnable` on the members that run it; a lambda is refused |
+| a function runs as the submitter's `Subject` | there is no authorization: a command with a `Subject` is refused |
+| a function may return any marshallable object | a value of the cache: a primitive or a user object; an `Address` or another internal type is not read |
+| an answer with a type the submitter's schema lacks is not delivered, and the request times out | it reaches the consumer as the user object's bytes |
+| a `TransportConfiguration` gives a node its site, rack and machine | other members' are read from their addresses; `ClusterNode` gives its own none, so `filter_targets_by_policy` fails on it |
+| the blocking executor's queue bounds what waits to run | the runtime's blocking threads run commands, and what waits for one is not bounded |
+
 ## A cluster with Java members
 
 `make cluster` (`upstream-tools/cluster/cluster.py`, CI job `cluster`) runs one node of this crate and two
 Infinispan 15.0.19.Final nodes on a `REPL_SYNC` cache: writes of each are read on all, members of both kinds join,
 leave and are killed, coordinators included, and after every step all report one stable topology and hold every entry.
+Each member also submits to the cluster executor: Keycloak's certificate reload notification (its type id and no
+fields), a runnable, and functions that answer, fail and are unknown to a member.
 
 ## Where the port differs from Java
 

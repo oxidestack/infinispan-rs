@@ -51,6 +51,8 @@ use std::fmt;
 
 use super::error::{Error, Result};
 use crate::commands::object::{CacheObject, UserValue};
+use crate::manager::CacheManager;
+use crate::topology::messages::Throwable;
 use crate::protostream::wrapped::{TypeRef, Value};
 use crate::protostream::{self, Message};
 
@@ -78,6 +80,19 @@ pub trait Consumer: Send + Sync {
     fn accept(&self, value: &CacheObject) -> Result<()>;
 }
 
+/// `Function<EmbeddedCacheManager, ?>` of an application, what the cluster executor runs on each member it is
+/// submitted to. It may block.
+pub trait ManagerFunction: Send + Sync {
+    /// `apply(manager)`: the value the submitter is answered with.
+    fn apply(&self, manager: &CacheManager) -> std::result::Result<CacheObject, Throwable>;
+}
+
+/// `Runnable` of an application, submitted to the cluster executor. It may block.
+pub trait Runnable: Send + Sync {
+    /// `run()`, with the manager of the node it runs on.
+    fn run(&self, manager: &CacheManager) -> std::result::Result<(), Throwable>;
+}
+
 type Read<T> = fn(&[u8]) -> Result<Box<T>>;
 type Equals = fn(&[u8], &[u8]) -> bool;
 type HashCode = fn(&[u8]) -> Result<i32>;
@@ -90,6 +105,8 @@ struct Registration {
     bi_function: Option<Read<dyn BiFunction>>,
     predicate: Option<Read<dyn Predicate>>,
     consumer: Option<Read<dyn Consumer>>,
+    manager_function: Option<Read<dyn ManagerFunction>>,
+    runnable: Option<Read<dyn Runnable>>,
     equals: Option<Equals>,
     hash_code: Option<HashCode>,
 }
@@ -169,6 +186,8 @@ impl Schema {
             registration.bi_function = registration.bi_function.or(old.bi_function);
             registration.predicate = registration.predicate.or(old.predicate);
             registration.consumer = registration.consumer.or(old.consumer);
+            registration.manager_function = registration.manager_function.or(old.manager_function);
+            registration.runnable = registration.runnable.or(old.runnable);
             registration.equals = registration.equals.or(old.equals);
             registration.hash_code = registration.hash_code.or(old.hash_code);
         }
@@ -213,6 +232,16 @@ impl Schema {
     /// A shipped [`Consumer`].
     pub fn consumer<C: Message + Consumer + 'static>(&mut self) -> Result<()> {
         self.add::<C>(Registration { consumer: Some(|body| Ok(Box::new(body_of::<C>(body)?))), ..Registration::default() })
+    }
+
+    /// A shipped [`ManagerFunction`].
+    pub fn manager_function<F: Message + ManagerFunction + 'static>(&mut self) -> Result<()> {
+        self.add::<F>(Registration { manager_function: Some(|body| Ok(Box::new(body_of::<F>(body)?))), ..Registration::default() })
+    }
+
+    /// A shipped [`Runnable`].
+    pub fn runnable<R: Message + Runnable + 'static>(&mut self) -> Result<()> {
+        self.add::<R>(Registration { runnable: Some(|body| Ok(Box::new(body_of::<R>(body)?))), ..Registration::default() })
     }
 
     /// Refuses a user object this node cannot read, as Java does when the request that carries it arrives: its
@@ -266,6 +295,16 @@ impl Schema {
     /// The consumer `value` is.
     pub fn read_consumer(&self, value: &UserValue) -> Result<Box<dyn Consumer>> {
         self.read(value, |r| r.consumer, "Consumer")
+    }
+
+    /// The manager function `value` is.
+    pub fn read_manager_function(&self, value: &UserValue) -> Result<Box<dyn ManagerFunction>> {
+        self.read(value, |r| r.manager_function, "Function")
+    }
+
+    /// The runnable `value` is.
+    pub fn read_runnable(&self, value: &UserValue) -> Result<Box<dyn Runnable>> {
+        self.read(value, |r| r.runnable, "Runnable")
     }
 
     /// The Java `hashCode` of the key `value`.

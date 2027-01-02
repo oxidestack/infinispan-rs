@@ -2,6 +2,11 @@ package gen;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.infinispan.Cache;
 import org.infinispan.configuration.cache.CacheMode;
@@ -10,6 +15,7 @@ import org.infinispan.configuration.global.GlobalConfigurationBuilder;
 import org.infinispan.context.Flag;
 import org.infinispan.factories.GlobalComponentRegistry;
 import org.infinispan.manager.DefaultCacheManager;
+import org.infinispan.manager.EmbeddedCacheManager;
 import org.infinispan.topology.CacheTopology;
 
 /**
@@ -72,6 +78,14 @@ public class ClusterMember {
                         say("TOPOLOGY " + t.getTopologyId() + " " + t.getPhase() + " " + t.getMembers().size() + " "
                                 + t.getCurrentCH().getRoutingTableAsString().hashCode());
                     }
+                    case "reload" -> say("OK " + collect(cm, new AppTypes.ReloadCertificate()));
+                    case "record" -> {
+                        cm.executor().submit(new AppTypes.Record(p[1])).get(30, TimeUnit.SECONDS);
+                        say("OK");
+                    }
+                    case "seen" -> say("OK " + collect(cm, new AppTypes.Seen()));
+                    case "fail" -> say("OK " + collect(cm, new AppTypes.Fail(p[1])));
+                    case "alienfn" -> say("OK " + collect(cm, new AppTypes.Alien()));
                     case "leave" -> {
                         cm.stop();
                         say("LEFT");
@@ -84,6 +98,17 @@ public class ClusterMember {
                 e.printStackTrace();
             }
         }
+    }
+
+    /** Submits {@code function} to every member and joins, sorted, what each answered or failed with. */
+    static <V> String collect(DefaultCacheManager cm, Function<? super EmbeddedCacheManager, V> function) throws Exception {
+        Queue<String> answers = new ConcurrentLinkedQueue<>();
+        cm.executor().submitConsumer(function, (address, value, t) -> {
+            if (t == null) answers.add(String.valueOf(value));
+            else if (String.valueOf(t.getMessage()).contains("Unknown type id")) answers.add("unknown:" + unknownTypeId(t));
+            else answers.add(t.getClass().getSimpleName() + ":" + t.getMessage());
+        }).get(30, TimeUnit.SECONDS);
+        return answers.stream().sorted().collect(Collectors.joining(";"));
     }
 
     /** The type id an "Unknown type id" refusal names, wherever in {@code e}'s causes it is; else {@code e}. */

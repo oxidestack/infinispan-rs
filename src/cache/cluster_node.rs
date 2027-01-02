@@ -11,6 +11,9 @@ use std::time::Duration;
 use super::encoder_cache::Cache;
 use super::write_pipeline::{CacheConfig, CacheEngine, CacheTransport, EngineEnv, RpcResult, TopologySource};
 use crate::ch::address::Address;
+use crate::manager::{CacheManager, ClusterExecutor, CommandTransport};
+use crate::marshall::schema::Schema;
+use crate::topology::transport::TopologyTransport;
 use crate::commands::rpc::{CacheRpcCommand, check_cache_name};
 use crate::statetransfer::lock::DistributionManager;
 use crate::statetransfer::manager::StateTransferManager;
@@ -33,17 +36,14 @@ struct JGroupsCacheTransport {
 
 impl CacheTransport for JGroupsCacheTransport {
     fn address(&self) -> Address {
-        use crate::topology::transport::TopologyTransport;
         self.transport.address()
     }
 
     fn view_id(&self) -> i32 {
-        use crate::topology::transport::TopologyTransport;
         self.transport.view_id()
     }
 
     fn members(&self) -> Vec<Address> {
-        use crate::topology::transport::TopologyTransport;
         self.transport.members()
     }
 
@@ -69,6 +69,37 @@ impl CacheTransport for JGroupsCacheTransport {
             }
             out
         })
+    }
+}
+
+/// The channel as the cluster executor uses it.
+struct JGroupsCommandTransport {
+    transport: Arc<JGroupsTopologyTransport>,
+}
+
+impl CommandTransport for JGroupsCommandTransport {
+    fn address(&self) -> Address {
+        self.transport.address()
+    }
+
+    fn view_id(&self) -> i32 {
+        self.transport.view_id()
+    }
+
+    fn members(&self) -> Vec<Address> {
+        self.transport.members()
+    }
+
+    fn with_view(&self, view_id: i32) -> BoxFuture<'static, ()> {
+        self.transport.with_view(view_id)
+    }
+
+    fn invoke(&self, target: &Address, request: Vec<u8>, timeout: Duration) -> BoxFuture<'static, RpcResult> {
+        self.transport.request_cache(target, request, timeout)
+    }
+
+    fn send(&self, target: &Address, request: Vec<u8>) {
+        self.transport.send_bytes(target, request);
     }
 }
 
@@ -112,18 +143,32 @@ pub struct ClusterNode {
     pub node: Arc<TopologyNode>,
     engines: Engines,
     caches: Mutex<HashMap<String, Cache>>,
+    manager: Arc<CacheManager>,
 }
 
 impl ClusterNode {
     /// Build the channel from `stack_xml`, join `cluster_name` and start the topology managers.
     pub async fn start(stack_xml: &str, cluster_name: &str, global_timeout: Duration) -> Result<Arc<Self>, TransportError> {
+        Self::start_with_schema(stack_xml, cluster_name, global_timeout, Arc::default()).await
+    }
+
+    /// [`start`](Self::start) with the types the cluster executor's operations are read with, the global
+    /// configuration's `SerializationContextInitializer`s.
+    pub async fn start_with_schema(
+        stack_xml: &str,
+        cluster_name: &str,
+        global_timeout: Duration,
+        schema: Arc<Schema>,
+    ) -> Result<Arc<Self>, TransportError> {
         let transport = JGroupsTopologyTransport::connect(stack_xml, cluster_name).await?;
         let node = TopologyNode::new(transport.clone(), TopologyConfig { global_timeout });
         let engines: Engines = Arc::new(Mutex::new(HashMap::new()));
         transport.set_cache_sink(Arc::new(EngineRouter(engines.clone())));
+        let manager = CacheManager::new(Some(TopologyTransport::address(transport.as_ref())), schema);
+        transport.set_cache_manager(manager.clone());
         node.start().await;
         transport.attach(node.clone());
-        Ok(Arc::new(Self { transport, node, engines, caches: Mutex::new(HashMap::new()) }))
+        Ok(Arc::new(Self { transport, node, engines, caches: Mutex::new(HashMap::new()), manager }))
     }
 
     /// `getCache(name)` of a REPL_SYNC cache: the engine is reachable before the join, so the joiner can
@@ -156,6 +201,16 @@ impl ClusterNode {
         let cache = Cache::new(engine);
         self.caches.lock().unwrap().insert(name, cache.clone());
         Ok((cache, handler))
+    }
+
+    /// What an operation the cluster executor runs on this node is given; register the application's components here.
+    pub fn manager(&self) -> &Arc<CacheManager> {
+        &self.manager
+    }
+
+    /// `cacheManager.executor()`.
+    pub fn executor(&self) -> ClusterExecutor {
+        ClusterExecutor::new(self.manager.clone(), Arc::new(JGroupsCommandTransport { transport: self.transport.clone() }))
     }
 
     /// The cache `name`, if it was started on this node.

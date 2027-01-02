@@ -26,6 +26,9 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
 
 ### Features
 
+- The cluster executor (`manager::ClusterExecutor`, `ClusterNode::executor`): functions and runnables of the
+  application's schema run on every member or on one, with fail-over, filters and a timeout, and Java 15.0.19 members
+  run and submit them too. [What differs from Java](docs/behaviour-15.md#the-cluster-executor).
 - An application registers its ProtoStream types and shipped operations by type id in a `marshall::schema::Schema`.
   Its bi-functions are sent by `compute` and run on every owner, its messages with a `hashCode` are usable as keys, and
   those with an `equals` compare in conditional writes. `protostream::persistence` has the `persistence.core.proto`
