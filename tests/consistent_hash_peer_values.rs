@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use common::unhex;
 use infinispan::ch::address::{Address, CapacityFactors};
-use infinispan::topology::messages::ConsistentHashFactoryKind::{SyncReplicated};
+use infinispan::ch::replicated_consistent_hash::ReplicatedConsistentHash;
+use infinispan::topology::cache_topology::ConsistentHash;
+use infinispan::topology::messages::ConsistentHashFactoryKind::{Replicated, SyncReplicated};
 use infinispan::topology::messages::{CacheJoinInfo, CacheMode};
 use infinispan::topology::wire::{ObjectInput, ObjectOutput};
 use jgroups::wire::address::try_read_address;
@@ -82,4 +84,22 @@ fn a_capacity_factor_without_a_finite_share_is_an_error() {
         });
         assert_eq!(answer.recv_timeout(Duration::from_secs(10)), Ok(true), "{factors:?}");
     }
+}
+
+/// `ch` as the next node reads it.
+fn received(ch: &ReplicatedConsistentHash) -> ConsistentHash {
+    let mut o = ObjectOutput::new();
+    o.write_replicated_consistent_hash(ch);
+    ConsistentHash::Replicated(ObjectInput::new(&o.into_bytes()).read_replicated_consistent_hash().unwrap())
+}
+
+// A member without capacity that owns nothing is the "most used" node of the round robin factory, and has no segment
+// to give away. Java 14.0.35.Final throws a `NullPointerException` here.
+#[test]
+fn a_rebalance_of_an_unbalanced_hash_with_a_node_without_capacity_does_not_panic() {
+    let members: Vec<Address> = (1..5).map(|n| Address::uuid(n, n)).collect();
+    let cf = CapacityFactors(members.iter().cloned().zip([1.0, 1.0, 0.0, 1.0]).collect());
+    let base = ReplicatedConsistentHash::new(members.clone(), Some(&cf), vec![members[2].clone()], vec![0, 0, 3, 3, 3, 3, 3, 3]);
+    let balanced = Replicated.rebalance(&received(&base)).unwrap();
+    assert_eq!(balanced.as_replicated().primary_owners(), [0, 0, 1, 1, 3, 3, 3, 3]);
 }
