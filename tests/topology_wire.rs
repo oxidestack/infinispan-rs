@@ -5,6 +5,7 @@
 mod common;
 
 use common::*;
+use infinispan::ch::address::Address;
 use infinispan::topology::cache_topology::{CacheTopology, Phase};
 use infinispan::topology::cluster_cache_status::RebalancingStatus;
 use infinispan::topology::commands::{TopologyCommand, TopologyFields};
@@ -43,6 +44,20 @@ fn cache_topology_matches_java_in_every_phase_and_round_trips() {
         assert_eq!(i.r.remaining(), 0);
         assert_eq!(hex(&topology_bytes(&back)), hex(&java), "re-serialise {name}");
     }
+}
+
+/// `JGroupsTopologyAwareAddress` has an externalizer id of its own, and Java writes it for every `ExtendedUUID`.
+#[test]
+fn the_address_of_a_located_member_matches_java() {
+    let java = vector("address:topology-aware");
+    let mut i = ObjectInput::new(&java);
+    let address = i.read_address().unwrap();
+    assert_eq!(i.r.remaining(), 0);
+    let Address::JGroups(jgroups) = &address else { panic!("{address:?}") };
+    assert_eq!(["site-id", "rack-id", "machine-id"].map(|k| jgroups.get(k)), [Some(&b"lon"[..]), Some(&b"r1"[..]), Some(&b"m1"[..])]);
+    let mut o = ObjectOutput::new();
+    o.write_address(&address);
+    assert_eq!(hex(&o.into_bytes()), hex(&java));
 }
 
 #[test]
