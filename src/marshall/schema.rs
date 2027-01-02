@@ -45,6 +45,11 @@
 //! assert_eq!(function.apply(&CacheObject::Null, None).unwrap(), Some(CacheObject::string("v")));
 //! ```
 
+use crate::cache::encoder_cache::Cache;
+use crate::commands::stream::StreamItem;
+use crate::topology::support::BoxFuture;
+use crate::ch::java_util::uuid_hash_code;
+use crate::protostream::types::Uuid;
 use std::any::TypeId;
 use std::collections::HashMap;
 use std::fmt;
@@ -74,6 +79,18 @@ pub trait Predicate: Send + Sync {
     fn test(&self, value: &CacheObject) -> Result<bool>;
 }
 
+/// `Predicate<Map.Entry>` of an application: the `filter` of a stream over a cache's entries.
+pub trait EntryPredicate: Send + Sync {
+    /// `test(entry)`.
+    fn test_entry(&self, key: &CacheObject, value: &CacheObject) -> Result<bool>;
+}
+
+/// `Function<Map.Entry, R>` of an application: the `map` of a stream over a cache's entries.
+pub trait EntryFunction: Send + Sync {
+    /// `apply(entry)`.
+    fn apply_entry(&self, key: &CacheObject, value: &CacheObject) -> Result<CacheObject>;
+}
+
 /// `java.util.function.Consumer` of an application.
 pub trait Consumer: Send + Sync {
     /// `accept(value)`.
@@ -93,6 +110,19 @@ pub trait Runnable: Send + Sync {
     fn run(&self, manager: &CacheManager) -> std::result::Result<(), Throwable>;
 }
 
+/// `Function<R, Stream<S>>` of an application: the `flatMap` of a stream, after a `map`.
+pub trait FlatMapper: Send + Sync {
+    /// `apply(value)`: the values the stream continues with.
+    fn apply(&self, value: &CacheObject) -> Result<Vec<CacheObject>>;
+}
+
+/// `java.util.function.BiConsumer<Cache, R>` of an application: what a stream's `forEach` runs, with the cache, on the
+/// member that holds the result.
+pub trait CacheConsumer: Send + Sync {
+    /// `accept(cache, result)`.
+    fn accept<'a>(&'a self, cache: &'a Cache, item: &'a StreamItem) -> BoxFuture<'a, Result<()>>;
+}
+
 type Read<T> = fn(&[u8]) -> Result<Box<T>>;
 type Equals = fn(&[u8], &[u8]) -> bool;
 type HashCode = fn(&[u8]) -> Result<i32>;
@@ -107,6 +137,11 @@ struct Registration {
     consumer: Option<Read<dyn Consumer>>,
     manager_function: Option<Read<dyn ManagerFunction>>,
     runnable: Option<Read<dyn Runnable>>,
+    cache_consumer: Option<Read<dyn CacheConsumer>>,
+    flat_mapper: Option<Read<dyn FlatMapper>>,
+    group_and_count: bool,
+    entry_predicate: Option<Read<dyn EntryPredicate>>,
+    entry_function: Option<Read<dyn EntryFunction>>,
     equals: Option<Equals>,
     hash_code: Option<HashCode>,
 }
@@ -188,6 +223,11 @@ impl Schema {
             registration.consumer = registration.consumer.or(old.consumer);
             registration.manager_function = registration.manager_function.or(old.manager_function);
             registration.runnable = registration.runnable.or(old.runnable);
+            registration.cache_consumer = registration.cache_consumer.or(old.cache_consumer);
+            registration.flat_mapper = registration.flat_mapper.or(old.flat_mapper);
+            registration.group_and_count |= old.group_and_count;
+            registration.entry_predicate = registration.entry_predicate.or(old.entry_predicate);
+            registration.entry_function = registration.entry_function.or(old.entry_function);
             registration.equals = registration.equals.or(old.equals);
             registration.hash_code = registration.hash_code.or(old.hash_code);
         }
@@ -244,6 +284,31 @@ impl Schema {
         self.add::<R>(Registration { runnable: Some(|body| Ok(Box::new(body_of::<R>(body)?))), ..Registration::default() })
     }
 
+    /// A shipped [`CacheConsumer`].
+    pub fn cache_consumer<C: Message + CacheConsumer + 'static>(&mut self) -> Result<()> {
+        self.add::<C>(Registration { cache_consumer: Some(|body| Ok(Box::new(body_of::<C>(body)?))), ..Registration::default() })
+    }
+
+    /// A shipped [`FlatMapper`].
+    pub fn flat_mapper<F: Message + FlatMapper + 'static>(&mut self) -> Result<()> {
+        self.add::<F>(Registration { flat_mapper: Some(|body| Ok(Box::new(body_of::<F>(body)?))), ..Registration::default() })
+    }
+
+    /// A shipped `Supplier` of `Collectors.groupingBy(identity(), counting())`, what a stream's `collect` counts with.
+    pub fn group_and_count<S: Message + 'static>(&mut self) -> Result<()> {
+        self.add::<S>(Registration { group_and_count: true, ..Registration::default() })
+    }
+
+    /// A shipped [`EntryPredicate`].
+    pub fn entry_predicate<P: Message + EntryPredicate + 'static>(&mut self) -> Result<()> {
+        self.add::<P>(Registration { entry_predicate: Some(|body| Ok(Box::new(body_of::<P>(body)?))), ..Registration::default() })
+    }
+
+    /// A shipped [`EntryFunction`].
+    pub fn entry_function<F: Message + EntryFunction + 'static>(&mut self) -> Result<()> {
+        self.add::<F>(Registration { entry_function: Some(|body| Ok(Box::new(body_of::<F>(body)?))), ..Registration::default() })
+    }
+
     /// Refuses a user object this node cannot read, as Java does when the request that carries it arrives: its
     /// message and enum types, those of a container's elements included, must be registered or ProtoStream's own.
     /// An empty schema refuses nothing: the cache then carries user objects as bytes, whatever wrote them.
@@ -287,6 +352,26 @@ impl Schema {
         self.read(value, |r| r.bi_function, "BiFunction")
     }
 
+    /// The consumer with a cache `value` is.
+    pub fn read_cache_consumer(&self, value: &UserValue) -> Result<Box<dyn CacheConsumer>> {
+        self.read(value, |r| r.cache_consumer, "BiConsumer")
+    }
+
+    /// The flat mapper `value` is.
+    pub fn read_flat_mapper(&self, value: &UserValue) -> Result<Box<dyn FlatMapper>> {
+        self.read(value, |r| r.flat_mapper, "Function")
+    }
+
+    /// Fails unless `value` is a registered supplier of [`Self::group_and_count`].
+    pub fn check_group_and_count(&self, value: &UserValue) -> Result<()> {
+        let (ty, _) = open(value.bytes())?;
+        match self.types.get(&ty) {
+            Some(r) if r.group_and_count => Ok(()),
+            Some(_) => Err(Error::Malformed(format!("{ty:?} is not a registered Supplier"))),
+            None => Err(unknown(&ty)),
+        }
+    }
+
     /// The predicate `value` is.
     pub fn read_predicate(&self, value: &UserValue) -> Result<Box<dyn Predicate>> {
         self.read(value, |r| r.predicate, "Predicate")
@@ -307,9 +392,24 @@ impl Schema {
         self.read(value, |r| r.runnable, "Runnable")
     }
 
+    /// The entry predicate `value` is.
+    pub fn read_entry_predicate(&self, value: &UserValue) -> Result<Box<dyn EntryPredicate>> {
+        self.read(value, |r| r.entry_predicate, "Predicate of entries")
+    }
+
+    /// The entry function `value` is.
+    pub fn read_entry_function(&self, value: &UserValue) -> Result<Box<dyn EntryFunction>> {
+        self.read(value, |r| r.entry_function, "Function of entries")
+    }
+
     /// The Java `hashCode` of the key `value`.
     pub fn java_hash_code(&self, value: &UserValue) -> Result<i32> {
-        let (registration, body) = self.resolve(value)?;
+        let (ty, body) = open(value.bytes())?;
+        // ProtoStream's own `UUID` needs no registration
+        if ty == Uuid::TYPE {
+            return Ok(body_of::<Uuid>(&body)?.java_hash_code());
+        }
+        let registration = self.types.get(&ty).ok_or_else(|| unknown(&ty))?;
         let hash_code = registration.hash_code.ok_or_else(|| Error::Malformed("the type is not registered as a key".into()))?;
         hash_code(&body)
     }
@@ -329,6 +429,12 @@ impl Schema {
 pub trait JavaHashCode {
     /// The value Java computes, from the same fields.
     fn java_hash_code(&self) -> i32;
+}
+
+impl JavaHashCode for Uuid {
+    fn java_hash_code(&self) -> i32 {
+        uuid_hash_code(self.most_significant_bits as i64, self.least_significant_bits as i64)
+    }
 }
 
 fn equals<M: Message + PartialEq>(a: &[u8], b: &[u8]) -> bool {

@@ -45,6 +45,17 @@ Infinispan 14.0.35 se queda en `0.1.x`.
 - Un clúster de nodos `0.1` no se actualiza a `0.2` nodo a nodo: Infinispan 15 y JGroups 5.3 cambian los formatos en la
   red. Planifique reiniciar el clúster entero y, mientras el port esté en curso, no cuente con que nodos Java 14.0.35 o
   15.0.19 se unan a un nodo de esta rama.
+- `ConsistentHash` tiene la variante `Distributed`, y `ConsistentHash::as_replicated` devuelve un `Option`: haga
+  `match` sobre el hash o llame a los métodos que `ConsistentHash` ofrece para ambas clases. `ConsistentHashFactoryKind`
+  tiene `TopologyAwareSync` y `Default`, y `DefaultConsistentHash::locate_owners_for_segment` devuelve una vista
+  `Owners` en lugar de un slice. El compilador señala cada lugar.
+- `CacheConfig` tiene los campos `mode`, `num_owners`, `capacity_factor` y `groups`, y `CacheTransport` un método
+  obligatorio `send` (una orden sin respuesta). Construya un `CacheConfig` con `CacheConfig::new` y cambie lo que
+  necesite, y añada `send` a su propio transporte; el compilador señala cada lugar. `CacheRpcPayload` tiene las
+  variantes `BackupWrite` y `Ack`.
+- `WriteCommand` tiene la variante `PutMap` (un `putAll`: no tiene una sola `key` ni un solo `segment`),
+  `BackupOperation` una variante `PutMap` y `ResponseValue` una variante `Map`. Un `match` sobre ellos necesita la rama
+  nueva.
 
 ### Deprecated
 

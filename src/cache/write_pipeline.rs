@@ -23,15 +23,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::container::{DataContainer, StoredEntry, key_bytes};
+use super::triangle::{AckCollector, OutdatedTopology, TriangleOrderManager};
+use crate::ch::key_partitioner::Grouper;
 use super::data_container::{DataContainerFactory, MemoryConfig};
 use super::equality::java_equals;
-use super::locking::{DEFAULT_LOCK_ACQUISITION_TIMEOUT, KeyLocks};
+use super::locking::{DEFAULT_LOCK_ACQUISITION_TIMEOUT, KeyLockGuard, KeyLocks};
 use crate::ch::address::Address;
 use crate::ch::hash_function_partitioner::HashFunctionPartitioner;
+use crate::ch::java_util::{boolean_hash_code, long_hash_code};
 use crate::ch::murmur_hash3::HashKey;
 use crate::commands::metadata::{Metadata, NumericVersionGenerator};
 use crate::commands::object::{CacheObject, InternalCacheValue};
 use crate::commands::rpc::{CacheRpcCommand, CacheRpcPayload, ClusteredGet};
+use crate::commands::triangle::{Ack, AckResult, BackupOperation, BackupWrite};
 use crate::commands::write::*;
 use crate::marshall::primitives::PrimitiveValue;
 use crate::marshall::schema::Schema;
@@ -39,7 +43,7 @@ use crate::notify::cache_notifier::{CacheMode, CacheNotifier, ClusteringDependen
 use crate::notify::event::{Event, EventKind};
 use crate::notify::listener_registration::{ListenerAttrs, ListenerDefinition, ListenerMethod, NotifierError};
 use crate::topology::cache_topology::CacheTopology;
-use crate::topology::messages::{ExceptionKind, Response, ResponseValue, TIMEOUT_EXCEPTION, Throwable};
+use crate::topology::messages::{CacheJoinInfo, CacheMode as ClusterMode, ConsistentHashFactoryKind, ExceptionKind, Response, ResponseValue, TIMEOUT_EXCEPTION, Throwable};
 use crate::topology::support::BoxFuture;
 use crate::topology::transport::RemoteError;
 use crate::statetransfer::chunk::InternalCacheEntry;
@@ -104,13 +108,16 @@ pub trait CacheTransport: Send + Sync {
     fn invoke(&self, target: &Address, request: Vec<u8>, timeout: Duration) -> BoxFuture<'static, RpcResult>;
     /// To every member but the local node, collecting every answer.
     fn invoke_on_all(&self, request: Vec<u8>, timeout: Duration) -> BoxFuture<'static, Vec<(Address, RpcResult)>>;
+    /// Sends `request` to `target` without waiting for it: no answer comes back (`rpcManager.sendTo`, which the
+    /// backup writes and acks of a `DIST_SYNC` cache use).
+    fn send(&self, target: &Address, request: Vec<u8>);
 }
 
 /// Where a cache reads its current topology.
 pub type TopologySource = Arc<dyn Fn() -> Option<CacheTopology> + Send + Sync>;
 
 /// A cache's configuration: the parts of `Configuration` this port reads.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CacheConfig {
     /// The cache's name.
     pub name: String,
@@ -131,12 +138,65 @@ pub struct CacheConfig {
     /// The application's types and shipped functions (`serialization().contextInitializers`, which Java holds for
     /// the whole cache manager: share one between a node's caches). Empty by default.
     pub schema: Arc<Schema>,
+    /// `clustering().cacheMode()`: `ReplSync` (the default) or `DistSync`.
+    pub mode: ClusterMode,
+    /// `clustering().hash().numOwners()`: the owners of each segment of a `DistSync` cache (default 2).
+    pub num_owners: i32,
+    /// `clustering().hash().capacityFactor()`: this node's share of the segments of a `DistSync` cache; `0` owns
+    /// nothing (default 1).
+    pub capacity_factor: f32,
+    /// `clustering().hash().groups()`: `None` (the default) is groups disabled. Each grouper gets the group the
+    /// earlier ones computed; a key with a group is in the group's segment.
+    pub groups: Option<Vec<Arc<dyn Grouper<CacheObject>>>>,
 }
 
 impl CacheConfig {
     /// The default configuration of the cache `name`.
     pub fn new(name: &str) -> Self {
-        Self { name: name.into(), num_segments: 256, lock_acquisition_timeout: DEFAULT_LOCK_ACQUISITION_TIMEOUT, remote_timeout: DEFAULT_REMOTE_TIMEOUT, state_transfer_timeout: crate::statetransfer::manager::DEFAULT_STATE_TRANSFER_TIMEOUT, state_chunk_size: crate::statetransfer::provider::DEFAULT_CHUNK_SIZE, await_initial_transfer: true, memory: MemoryConfig::UNBOUNDED, schema: Arc::default() }
+        Self { name: name.into(), num_segments: 256, lock_acquisition_timeout: DEFAULT_LOCK_ACQUISITION_TIMEOUT, remote_timeout: DEFAULT_REMOTE_TIMEOUT, state_transfer_timeout: crate::statetransfer::manager::DEFAULT_STATE_TRANSFER_TIMEOUT, state_chunk_size: crate::statetransfer::provider::DEFAULT_CHUNK_SIZE, await_initial_transfer: true, memory: MemoryConfig::UNBOUNDED, schema: Arc::default(), mode: ClusterMode::ReplSync, num_owners: 2, capacity_factor: 1.0, groups: None }
+    }
+
+    /// A `DIST_SYNC` cache with `num_owners` owners of each segment.
+    pub fn distributed(mut self, num_owners: i32) -> Self {
+        self.mode = ClusterMode::DistSync;
+        self.num_owners = num_owners;
+        self
+    }
+
+    /// Key groups, computed by `groupers` in order.
+    pub fn with_groups(mut self, groupers: Vec<Arc<dyn Grouper<CacheObject>>>) -> Self {
+        self.groups = Some(groupers);
+        self
+    }
+
+    /// Refuses what this port cannot run: another mode, or a hash no coordinator could build.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if !matches!(self.mode, ClusterMode::ReplSync | ClusterMode::DistSync) {
+            return Err(format!("cache mode {:?} is not ported", self.mode));
+        }
+        if self.num_owners < 1 {
+            return Err("numOwners must be greater than 0".into());
+        }
+        if !(self.capacity_factor >= 0.0 && self.capacity_factor.is_finite()) {
+            return Err("capacityFactor must be positive".into());
+        }
+        Ok(())
+    }
+
+    /// The `CacheJoinInfo` this cache joins with (`StateTransferManagerImpl.start`), `persistent_uuid` being the
+    /// node's.
+    pub(crate) fn join_info(&self, persistent_uuid: Address) -> CacheJoinInfo {
+        let distributed = self.mode == ClusterMode::DistSync;
+        CacheJoinInfo {
+            consistent_hash_factory: if distributed { ConsistentHashFactoryKind::Sync } else { ConsistentHashFactoryKind::SyncReplicated },
+            num_segments: self.num_segments,
+            num_owners: self.num_owners,
+            timeout: self.state_transfer_timeout.as_millis() as i64,
+            cache_mode: self.mode,
+            capacity_factor: if distributed { self.capacity_factor } else { 1.0 },
+            persistent_uuid: Some(persistent_uuid),
+            persistent_state_checksum: None,
+        }
     }
 
     /// `memory().maxCount(n)` (strategy REMOVE): at most `n` entries, chosen for eviction by W-TinyLFU.
@@ -219,11 +279,13 @@ pub trait ExecuteHook: Send + Sync {
     }
 }
 
-struct Distribution {
-    topology_id: i32,
-    primary: Address,
-    write_owners: Vec<Address>,
-    read_owners: Vec<Address>,
+mod put_map;
+
+pub(super) struct Distribution {
+    pub(super) topology_id: i32,
+    pub(super) primary: Address,
+    pub(super) write_owners: Vec<Address>,
+    pub(super) read_owners: Vec<Address>,
 }
 
 struct Perform {
@@ -259,6 +321,8 @@ pub struct CacheEngine {
     /// The node's entries.
     pub container: DataContainer,
     locks: KeyLocks,
+    order: TriangleOrderManager,
+    acks: AckCollector<Attempt>,
     partitioner: HashFunctionPartitioner,
     versions: NumericVersionGenerator,
     notifier: Arc<CacheNotifier>,
@@ -267,6 +331,8 @@ pub struct CacheEngine {
     pub commit_manager: Arc<CommitManager>,
     execute_hook: std::sync::Mutex<Option<Arc<dyn ExecuteHook>>>,
     state_transfer: std::sync::OnceLock<Arc<StateTransferManager>>,
+    /// The iterations of streams open on this node.
+    pub(crate) publishers: super::stream::Publishers,
     /// `ExpirationManagerImpl.expiring`: keys with a `RemoveExpiredCommand` in flight
     expiring: std::sync::Mutex<std::collections::HashSet<Vec<u8>>>,
 }
@@ -282,8 +348,8 @@ pub fn hash_key(key: &CacheObject) -> Result<HashKey, CacheError> {
         CacheObject::Primitive(PrimitiveValue::ShortObj(i)) => Ok(HashKey::JavaHashCode(*i as i32)),
         CacheObject::Primitive(PrimitiveValue::ByteObj(i)) => Ok(HashKey::JavaHashCode(*i as i32)),
         CacheObject::Primitive(PrimitiveValue::CharObj(i)) => Ok(HashKey::JavaHashCode(*i as i32)),
-        CacheObject::Primitive(PrimitiveValue::LongObj(l)) => Ok(HashKey::JavaHashCode((*l ^ ((*l as u64) >> 32) as i64) as i32)),
-        CacheObject::Primitive(PrimitiveValue::BooleanObj(b)) => Ok(HashKey::JavaHashCode(if *b { 1231 } else { 1237 })),
+        CacheObject::Primitive(PrimitiveValue::LongObj(l)) => Ok(HashKey::JavaHashCode(long_hash_code(*l))),
+        CacheObject::Primitive(PrimitiveValue::BooleanObj(b)) => Ok(HashKey::JavaHashCode(boolean_hash_code(*b))),
         other => Err(CacheError::Unsupported(format!("cannot compute a segment for key {other:?}"))),
     }
 }
@@ -296,10 +362,14 @@ impl CacheEngine {
     /// The engine of the cache `cfg` describes, sending over `transport` in the topology `topology` returns.
     pub fn new(cfg: CacheConfig, transport: Arc<dyn CacheTransport>, topology: TopologySource) -> Arc<Self> {
         let partitioner = HashFunctionPartitioner::new(cfg.num_segments).expect("positive segment count");
-        let container = DataContainerFactory::construct(CacheMode::ReplSync, &cfg.memory).expect("a container this port can build");
+        let mode = if cfg.mode == ClusterMode::DistSync { CacheMode::DistSync } else { CacheMode::ReplSync };
+        let container = DataContainerFactory::construct(mode, &cfg.memory).expect("a container this port can build");
         Arc::new_cyclic(|me| {
-            let notifier = Arc::new(CacheNotifier::new(NotifierConfig::new(&cfg.name, CacheMode::ReplSync), Arc::new(EngineLogic(me.clone()))));
+            let notifier = Arc::new(CacheNotifier::new(NotifierConfig::new(&cfg.name, mode), Arc::new(EngineLogic(me.clone()))));
+            let (current, segments) = (topology.clone(), cfg.num_segments as usize);
             Self {
+                order: TriangleOrderManager::new(segments, move || current().map_or(-1, |t| t.topology_id)),
+                acks: AckCollector::default(),
                 cfg,
                 transport,
                 topology,
@@ -312,9 +382,18 @@ impl CacheEngine {
                 commit_manager: Arc::new(CommitManager::new()),
                 execute_hook: std::sync::Mutex::new(None),
                 state_transfer: std::sync::OnceLock::new(),
+                publishers: Default::default(),
                 expiring: std::sync::Mutex::new(std::collections::HashSet::new()),
             }
         })
+    }
+
+    pub(super) fn transport(&self) -> &Arc<dyn CacheTransport> {
+        &self.transport
+    }
+
+    pub(super) fn members(&self) -> Vec<Address> {
+        self.transport.members()
     }
 
     /// The local node's address.
@@ -391,6 +470,12 @@ impl CacheEngine {
 
     /// The segment `key` maps to.
     pub fn segment_of(&self, key: &CacheObject) -> Result<i32, CacheError> {
+        if let Some(groupers) = &self.cfg.groups {
+            let group = groupers.iter().fold(None, |group, g| g.compute_group(key, group));
+            if let Some(group) = group {
+                return Ok(self.partitioner.get_segment(&HashKey::string(&group)));
+            }
+        }
         let hash = match key {
             // a message's hash code is its class's, which the schema knows
             CacheObject::User(u) => {
@@ -401,13 +486,13 @@ impl CacheEngine {
         Ok(self.partitioner.get_segment(&hash))
     }
 
-    fn current_topology(&self) -> Result<CacheTopology, CacheError> {
+    pub(super) fn current_topology(&self) -> Result<CacheTopology, CacheError> {
         (self.topology)().ok_or(CacheError::NotRunning)
     }
 
-    fn distribution(&self, topology: &CacheTopology, segment: i32) -> Result<Distribution, CacheError> {
-        let write = topology.write_consistent_hash().ok_or(CacheError::NotRunning)?.as_replicated();
-        let read = topology.read_consistent_hash().ok_or(CacheError::NotRunning)?.as_replicated();
+    pub(super) fn distribution(&self, topology: &CacheTopology, segment: i32) -> Result<Distribution, CacheError> {
+        let write = topology.write_consistent_hash().ok_or(CacheError::NotRunning)?;
+        let read = topology.read_consistent_hash().ok_or(CacheError::NotRunning)?;
         let seg = segment as usize;
         // the segment of a remote command comes off the wire
         if seg >= write.num_segments() || seg >= read.num_segments() {
@@ -433,6 +518,10 @@ impl CacheEngine {
     /// Run a write command issued on this node and return its outcome. With `FAIL_SILENTLY` a write that
     /// fails returns nothing instead of the error (`InvocationContextInterceptor.rethrowException`).
     pub async fn execute(self: &Arc<Self>, mut cmd: WriteCommand) -> Result<Outcome, CacheError> {
+        if let WriteCommand::PutMap(map) = cmd {
+            self.execute_put_map(map).await?;
+            return Ok(Outcome { value: CacheObject::Null, successful: true });
+        }
         self.stamp_version(&mut cmd);
         let deadline = tokio::time::Instant::now() + self.cfg.remote_timeout;
         loop {
@@ -454,6 +543,8 @@ impl CacheEngine {
                 let dist = self.distribution(&topology, segment)?;
                 if dist.primary == self.address() {
                     self.apply_on_primary(cmd.clone(), true, &dist).await
+                } else if self.is_distributed() {
+                    self.forward_and_await_backups(&cmd, &dist).await
                 } else {
                     self.forward_to_primary(&cmd, &dist.primary).await
                 }
@@ -464,9 +555,8 @@ impl CacheEngine {
                     // next topology, the COMMAND_RETRY flag and the retry matcher (`:323-336`)
                     cmd.set_value_matcher(cmd.value_matcher().for_retry());
                     cmd.set_flags(cmd.flags() | flags::COMMAND_RETRY);
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                    if !self.wait_for_topology_after(topology.topology_id, deadline).await {
-                        return Self::failed(&cmd, CacheError::Timeout(format!("ISPN000476: Timed out waiting for topology {}", topology.topology_id + 1)));
+                    if let Err(e) = self.await_retry_topology(topology.topology_id, deadline).await {
+                        return Self::failed(&cmd, e);
                     }
                 }
                 Err(Attempt::Fail(e)) => return Self::failed(&cmd, e),
@@ -482,6 +572,16 @@ impl CacheEngine {
         }
         log::trace!("Write failed, failing silently: {error}");
         Ok(Outcome { value: CacheObject::Null, successful: false })
+    }
+
+    /// Before a retry: the topology after `id`, or the timeout.
+    pub(super) async fn await_retry_topology(&self, id: i32, deadline: tokio::time::Instant) -> Result<(), CacheError> {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        if self.wait_for_topology_after(id, deadline).await {
+            Ok(())
+        } else {
+            Err(CacheError::Timeout(format!("ISPN000476: Timed out waiting for topology {}", id + 1)))
+        }
     }
 
     async fn wait_for_topology_after(&self, id: i32, deadline: tokio::time::Instant) -> bool {
@@ -521,6 +621,47 @@ impl CacheEngine {
             Ok(None) => Ok(Outcome { value: CacheObject::Null, successful: true }),
             Ok(Some(r)) => response_to_outcome(r),
         }
+    }
+
+    fn is_distributed(&self) -> bool {
+        self.cfg.mode == ClusterMode::DistSync
+    }
+
+    /// `TriangleDistributionInterceptor.localWriteInvocation`: the originator is not the primary owner. It waits
+    /// for the primary's answer and then, if the write took effect, for an ack of every backup owner (itself
+    /// included, when it is one: it applies the write when the primary sends it).
+    async fn forward_and_await_backups(&self, cmd: &WriteCommand, dist: &Distribution) -> Result<Outcome, Attempt> {
+        let backups = dist.write_owners.iter().filter(|o| **o != dist.primary).map(|o| (o.clone(), None)).collect();
+        let id = cmd.invocation_id().expect("data write has an invocation id").id;
+        let wait = self.acks.register(id, dist.topology_id, backups);
+        // registered first, then the topology checked: a wait registered under a replaced topology would only time out
+        if self.topology_id() != Some(dist.topology_id) {
+            return Err(Attempt::Retry);
+        }
+        let outcome = self.forward_to_primary(cmd, &dist.primary).await?;
+        if outcome.successful {
+            self.await_acks(wait).await?;
+        }
+        Ok(outcome)
+    }
+
+    async fn await_acks(&self, mut wait: super::triangle::AckWait<Attempt>) -> Result<(), Attempt> {
+        match tokio::time::timeout(self.cfg.remote_timeout, &mut wait.done).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(Attempt::Fail(CacheError::NotRunning)),
+            Err(_) => Err(Attempt::Fail(CacheError::Timeout(format!("ISPN000427: Timeout after {:?} waiting for acks", self.cfg.remote_timeout)))),
+        }
+    }
+
+    /// `sendToBackups`: the backup form of `cmd`, numbered in its segment's order, to every backup owner.
+    fn send_to_backups(&self, cmd: &WriteCommand, segment: i32, backups: &[Address]) -> Result<(), Attempt> {
+        let sequence = self.order.next(segment as usize, cmd.topology_id()).map_err(|OutdatedTopology| Attempt::Retry)?;
+        let backup = BackupWrite::from_command(cmd, sequence).expect("a data write has a backup form");
+        let request = CacheRpcCommand { cache_name: self.cfg.name.clone(), payload: CacheRpcPayload::BackupWrite(backup) }.to_bytes();
+        for target in backups {
+            self.transport.send(target, request.clone());
+        }
+        Ok(())
     }
 
     fn address_string(&self) -> String {
@@ -576,11 +717,11 @@ impl CacheEngine {
 
     /// `CacheTopologyUtil.checkTopology` (`util/CacheTopologyUtil.java:27-39`): a command stamped with
     /// another topology id than this node's current one is refused with `OutdatedTopologyException`.
-    fn check_topology_at_start(&self, cmd: &WriteCommand, current_id: i32) -> Result<(), Attempt> {
-        if cmd.has_any_flag(flags::SKIP_OWNERSHIP_CHECK | flags::CACHE_MODE_LOCAL) {
+    fn check_topology_at_start(&self, f: i64, topology_id: i32, current_id: i32) -> Result<(), Attempt> {
+        if f & (flags::SKIP_OWNERSHIP_CHECK | flags::CACHE_MODE_LOCAL) != 0 {
             return Ok(());
         }
-        if cmd.topology_id() >= 0 && cmd.topology_id() != current_id { Err(Attempt::Retry) } else { Ok(()) }
+        if topology_id >= 0 && topology_id != current_id { Err(Attempt::Retry) } else { Ok(()) }
     }
 
     /// `EntryWrappingInterceptor.checkTopology` (`:624-669`), run once the command was applied: when the
@@ -590,16 +731,17 @@ impl CacheEngine {
         if cmd.has_any_flag(flags::CACHE_MODE_LOCAL) {
             return Ok(());
         }
-        let Ok(now) = self.current_topology() else { return Ok(()) };
-        if cmd.topology_id() == -1 || now.topology_id == cmd.topology_id() {
-            return Ok(());
-        }
         let Some(segment) = cmd.segment() else { return Ok(()) };
-        let owners_added = match self.distribution(&now, segment) {
-            Ok(d) => !d.write_owners.iter().all(|o| start_owners.contains(o)),
-            Err(_) => false,
-        };
-        if owners_added { Err(Attempt::Retry) } else { Ok(()) }
+        if self.gained_owner(cmd.topology_id(), segment, start_owners) { Err(Attempt::Retry) } else { Ok(()) }
+    }
+
+    /// Whether `segment` has an owner that `start_owners`, of the topology `topology_id`, does not.
+    fn gained_owner(&self, topology_id: i32, segment: i32, start_owners: &[Address]) -> bool {
+        let Ok(now) = self.current_topology() else { return false };
+        if topology_id == -1 || now.topology_id == topology_id {
+            return false;
+        }
+        self.distribution(&now, segment).is_ok_and(|d| !d.write_owners.iter().all(|o| start_owners.contains(o)))
     }
 
     async fn run_hook(&self, cmd: &WriteCommand, origin_local: bool) {
@@ -610,13 +752,13 @@ impl CacheEngine {
     }
 
     async fn apply_on_primary(self: &Arc<Self>, mut cmd: WriteCommand, origin_local: bool, dist: &Distribution) -> Result<Outcome, Attempt> {
-        self.check_topology_at_start(&cmd, dist.topology_id)?;
+        self.check_topology_at_start(cmd.flags(), cmd.topology_id(), dist.topology_id)?;
         let key = cmd.key().expect("data write has a key").clone();
         let _guard = if cmd.has_any_flag(flags::SKIP_LOCKING) {
             None
         } else {
             let timeout = if cmd.has_any_flag(flags::ZERO_LOCK_ACQUISITION_TIMEOUT) { Duration::ZERO } else { self.cfg.lock_acquisition_timeout };
-            let requestor = cmd.invocation_id().map(|i| format!("CommandInvocation:{}:{}", i.address.as_ref().map(|a| format!("{a:?}")).unwrap_or_else(|| "local".into()), i.id)).unwrap_or_default();
+            let requestor = cmd.invocation_id().map(requestor).unwrap_or_default();
             Some(
                 self.locks
                     .lock(&key_bytes(&key), &display_key(&key), &requestor, timeout)
@@ -633,8 +775,26 @@ impl CacheEngine {
         } else {
             result.successful
         };
-        if replicate && dist.write_owners.len() > 1 {
-            self.broadcast_backup(&mut cmd).await?;
+        let removes_nothing = result.non_existent && matches!(cmd, WriteCommand::Remove(_));
+        if !self.is_distributed() {
+            if replicate && dist.write_owners.len() > 1 {
+                self.broadcast_backup(&mut cmd).await?;
+            }
+        } else if result.successful && !(origin_local && removes_nothing) {
+            // remotePrimaryOwnerWrite replicates a remove of nothing too: the originator, which may be a backup,
+            // waits for the acks of every successful write
+            let backups: Vec<Address> = dist.write_owners.iter().filter(|o| **o != dist.primary).cloned().collect();
+            if !backups.is_empty() {
+                let segment = cmd.segment().expect("data write has a segment");
+                let wait = origin_local.then(|| {
+                    let acks = backups.iter().map(|b| (b.clone(), None)).collect();
+                    self.acks.register(cmd.invocation_id().expect("data write has an invocation id").id, dist.topology_id, acks)
+                });
+                self.send_to_backups(&cmd, segment, &backups)?;
+                if let Some(wait) = wait {
+                    self.await_acks(wait).await?;
+                }
+            }
         }
         self.run_hook(&cmd, origin_local).await;
         self.check_topology_after_apply(&cmd, &dist.write_owners)?;
@@ -651,6 +811,11 @@ impl CacheEngine {
         if let Ok(t) = self.current_topology() {
             backup.set_topology_id(t.topology_id);
         }
+        self.invoke_backups(backup).await
+    }
+
+    /// A primary owner's copy of `backup` to every member, waited for.
+    async fn invoke_backups(&self, backup: WriteCommand) -> Result<(), Attempt> {
         let request = CacheRpcCommand::single(&self.cfg.name, backup).to_bytes();
         for (_, r) in self.transport.invoke_on_all(request, self.cfg.remote_timeout).await {
             match r {
@@ -736,6 +901,7 @@ impl CacheEngine {
     }
 
     fn perform_command(&self, cmd: &WriteCommand, loaded: Option<Option<Found>>) -> Result<Perform, CacheError> {
+        // a putAll is applied entry by entry (`put_map`), never here
         let ok = |value: CacheObject, mutation: Option<Mutation>| Perform { value, successful: true, non_existent: false, mutation };
         let fail = |value: CacheObject| Perform { value, successful: false, non_existent: false, mutation: None };
         let opt = |o: &Option<CacheObject>| o.clone().unwrap_or(CacheObject::Null);
@@ -870,6 +1036,7 @@ impl CacheEngine {
                 if remove { Ok(ok(boolean(true), Some(removal(&e)))) } else { Ok(fail(boolean(false))) }
             }
             WriteCommand::Clear(_) => Ok(ok(CacheObject::Null, Some(Mutation::Clear { flags: cmd.flags() }))),
+            WriteCommand::PutMap(_) => Err(CacheError::Unsupported("a putAll has no single key".into())),
         }
     }
 
@@ -975,16 +1142,23 @@ impl CacheEngine {
         let command = CacheRpcCommand::from_bytes(request).map_err(|e| CacheError::Remote(e.to_string()))?;
         // Java reads the user objects as it unmarshals the request, and `JGroupsTransport.processRequest` answers
         // with the exception that raises
-        if let Some(e) = command.user_values().into_iter().find_map(|v| self.cfg.schema.check(v).err()) {
+        let mut refusal = command.user_values().into_iter().find_map(|v| self.cfg.schema.check(v).err()).map(|e| {
             log::error!("ISPN000474: Error processing request from {origin:?}: {e}");
-            let exception = ExceptionKind::Generic("java.lang.IllegalArgumentException".into());
-            return Ok(Some(Self::response_bytes(&Response::exception(exception, Some(e.to_string())))));
+            Response::exception(ExceptionKind::Generic("java.lang.IllegalArgumentException".into()), Some(e.to_string()))
+        });
+        // a backup write is one-way and holds a number in its segment's order, so it is refused below, in its turn
+        if !matches!(command.payload, CacheRpcPayload::BackupWrite(_))
+            && let Some(refusal) = &refusal
+        {
+            return Ok(Some(Self::response_bytes(refusal)));
         }
         // PerCacheInboundInvocationHandler / DefaultTopologyRunnable.beforeInvoke: a command sent under a topology this
         // node has not installed yet waits for it, and one sent before this node was a member is ignored
         let topology_id = match &command.payload {
             CacheRpcPayload::Single(c) => Some(c.topology_id()),
             CacheRpcPayload::ClusteredGet(g) => Some(g.topology_id),
+            CacheRpcPayload::BackupWrite(b) => Some(b.topology_id),
+            CacheRpcPayload::Stream(c) => c.topology_id(),
             _ => None,
         };
         if let (Some(id), Some(m)) = (topology_id, self.state_transfer()) {
@@ -996,8 +1170,22 @@ impl CacheEngine {
             }
         }
         let response = match command.payload {
+            CacheRpcPayload::Stream(c) => {
+                let origin = origin.cloned().ok_or_else(|| CacheError::Remote("a stream's command of no node".into()))?;
+                return Ok(self.handle_stream(&origin, c).await?.map(|r| Self::response_bytes(&r)));
+            }
             CacheRpcPayload::Single(cmd) => self.handle_remote_write(cmd).await,
             CacheRpcPayload::ClusteredGet(g) => self.handle_clustered_get(g),
+            CacheRpcPayload::BackupWrite(b) => {
+                self.handle_backup(b, refusal.take()).await;
+                None
+            }
+            CacheRpcPayload::Ack(a) => {
+                if let Some(origin) = origin {
+                    self.handle_ack(origin, a);
+                }
+                None
+            }
             payload @ (CacheRpcPayload::StateStart(_) | CacheRpcPayload::StateCancel(_) | CacheRpcPayload::StateResponse(_)) => {
                 match (self.state_transfer(), origin) {
                     (Some(m), Some(origin)) => m.handle(origin, payload).await,
@@ -1021,11 +1209,19 @@ impl CacheEngine {
             self.clear_local(false, cmd.flags());
             return None;
         }
+        if let WriteCommand::PutMap(map) = &cmd {
+            return self.handle_remote_put_map(map, &topology).await;
+        }
         let dist = match self.distribution(&topology, cmd.segment().expect("segment")) {
             Ok(d) => d,
             Err(e) => return Some(exception_response(&e)),
         };
         let me = self.address();
+        if self.is_distributed() {
+            // a write reaches a DIST_SYNC cache's SingleRpcCommand on its primary owner only
+            let outcome = if dist.primary == me { self.apply_on_primary(cmd.clone(), false, &dist).await } else { Err(Attempt::Retry) };
+            return Self::write_response(&cmd, outcome);
+        }
         let backup = cmd.has_any_flag(flags::BACKUP_WRITE);
         if backup && !dist.write_owners.contains(&me) {
             // BaseDistributionInterceptor.handleNonTxWriteCommand: not an owner (zero capacity node)
@@ -1033,7 +1229,7 @@ impl CacheEngine {
         }
         let outcome = if dist.primary == me && !backup {
             self.apply_on_primary(cmd.clone(), false, &dist).await
-        } else if let Err(e) = self.check_topology_at_start(&cmd, dist.topology_id) {
+        } else if let Err(e) = self.check_topology_at_start(cmd.flags(), cmd.topology_id(), dist.topology_id) {
             Err(e)
         } else {
             // a backup applying the primary's command (or a node that was sent one it does not own)
@@ -1048,11 +1244,15 @@ impl CacheEngine {
                 }
             }
         };
+        Self::write_response(&cmd, outcome)
+    }
+
+    /// `DefaultResponseGenerator.getResponse` for a write.
+    fn write_response(cmd: &WriteCommand, outcome: Result<Outcome, Attempt>) -> Option<Response> {
         match outcome {
             Err(Attempt::Retry) => Some(Response::exception(ExceptionKind::OutdatedTopology { retry_same_topology: false }, None)),
             Err(Attempt::Fail(e)) => Some(exception_response(&e)),
             Ok(o) => {
-                // DefaultResponseGenerator.getResponse
                 if !cmd.is_return_value_expected() {
                     return None;
                 }
@@ -1077,6 +1277,129 @@ impl CacheEngine {
         self.get_lookup(&c.key, 0).await.map(Some)
     }
 
+    /// `TrianglePerCacheInboundInvocationHandler.handleBackupWriteCommand`: a backup owner applies the primary's
+    /// writes of a segment in the order the primary numbered them, and acks each to its originator.
+    ///
+    /// A write this node cannot read (`refusal`) still takes its turn and is acked as failed. Infinispan 15.0.19 drops
+    /// it, and the segment's later writes wait for it until the topology changes
+    /// (`TriangleExceptionDuringMarshallingTest#testExceptionDuringUnmarshalling`, disabled for ISPN-12770).
+    async fn handle_backup(self: &Arc<Self>, backup: BackupWrite, refusal: Option<Response>) {
+        let Some(segment) = usize::try_from(backup.segment).ok().filter(|s| *s < self.cfg.num_segments as usize) else {
+            log::warn!("Ignoring a backup write of segment {} of cache {}", backup.segment, self.cfg.name);
+            return;
+        };
+        self.await_turn(segment, &backup).await;
+        let failure = match refusal {
+            Some(refusal) => Some(refusal),
+            None => self.apply_backup(&backup).await.err().map(|e| match e {
+                Attempt::Retry => Response::exception(ExceptionKind::OutdatedTopology { retry_same_topology: false }, None),
+                Attempt::Fail(e) => exception_response(&e),
+            }),
+        };
+        // the next write of the segment may run before the originator hears of this one
+        self.order.mark_delivered(segment, backup.sequence, backup.topology_id);
+        let result = match failure {
+            None => AckResult::Applied { segment: backup.segment },
+            Some(Response::Exception(t)) => AckResult::Failed(t),
+            Some(_) => unreachable!("an exception response"),
+        };
+        let Some(originator) = backup.invocation_id.address.clone() else { return };
+        let ack = Ack { id: backup.invocation_id.id, topology_id: backup.topology_id, result };
+        let me = self.address();
+        if originator == me {
+            self.handle_ack(&me, ack);
+        } else {
+            let command = CacheRpcCommand { cache_name: self.cfg.name.clone(), payload: CacheRpcPayload::Ack(ack) };
+            self.transport.send(&originator, command.to_bytes());
+        }
+    }
+
+    /// `TriangleOrderAction`: waits until the write is the next of its segment. A topology newer than the write's
+    /// releases it.
+    async fn await_turn(&self, segment: usize, backup: &BackupWrite) {
+        loop {
+            let delivered = self.order.delivered(segment);
+            if self.order.is_next(segment, backup.sequence, backup.topology_id) {
+                return;
+            }
+            let newer = async {
+                match self.state_transfer() {
+                    Some(m) => {
+                        let _ = m.lock.topology_future(backup.topology_id.saturating_add(1), self.cfg.remote_timeout).await;
+                    }
+                    None => tokio::time::sleep(Duration::from_millis(5)).await,
+                }
+            };
+            tokio::select! {
+                _ = delivered => {}
+                _ = newer => {}
+            }
+        }
+    }
+
+    async fn apply_backup(self: &Arc<Self>, backup: &BackupWrite) -> Result<(), Attempt> {
+        // `CacheTopologyUtil.checkTopology`: also a no-op backup of an old topology fails its originator's attempt
+        let topology = self.current_topology().map_err(Attempt::Fail)?;
+        let Some(cmd) = backup.to_command() else { return Ok(()) };
+        self.check_topology_at_start(cmd.flags(), cmd.topology_id(), topology.topology_id)?;
+        if let WriteCommand::PutMap(map) = &cmd {
+            let me = self.address();
+            let mut entries = Vec::with_capacity(map.entries.len());
+            for (key, value) in &map.entries {
+                let segment = self.segment_of(key).map_err(Attempt::Fail)?;
+                if self.distribution(&topology, segment).map_err(Attempt::Fail)?.write_owners.contains(&me) {
+                    entries.push((segment, key.clone(), value.clone()));
+                }
+            }
+            return self.apply_backup_entries(map, entries, &topology).await;
+        }
+        let segment = cmd.segment().expect("data write has a segment");
+        let dist = self.distribution(&topology, segment).map_err(Attempt::Fail)?;
+        let me = self.address();
+        if !dist.write_owners.contains(&me) {
+            return Ok(());
+        }
+        let key = cmd.key().expect("data write has a key").clone();
+        // ComputeCommand.loadType() is OWNER: a backup that does not hold the entry yet (it is gaining the segment)
+        // asks an owner for it before it runs the function
+        let loaded = if matches!(backup.operation, BackupOperation::Compute { .. }) && !dist.read_owners.contains(&me) && self.container.peek(&key).is_none() {
+            Some(self.remote_get(&key, segment, true).await.map_err(Attempt::Fail)?.map(|v| (v.value, v.metadata)))
+        } else {
+            None
+        };
+        let p = self.perform_loaded(&cmd, false, loaded).map_err(Attempt::Fail)?;
+        self.run_hook(&cmd, false).await;
+        self.check_topology_after_apply(&cmd, &dist.write_owners)?;
+        if p.mutation.is_none() && matches!(backup.operation, BackupOperation::Remove { .. }) {
+            // nothing to remove yet, but state transfer must not bring the key back
+            self.commit_manager.commit(&key_bytes(&key), CommitFlag::Normal, segment, || {});
+        }
+        self.commit(p.mutation, false);
+        Ok(())
+    }
+
+    /// `BackupAckCommand.ack` / `ExceptionAckCommand.ack`.
+    fn handle_ack(&self, from: &Address, ack: Ack) {
+        match ack.result {
+            AckResult::Applied { segment } => self.acks.ack(ack.id, from, ack.topology_id, segment),
+            AckResult::Failed(t) => {
+                let failure = match t.kind {
+                    ExceptionKind::OutdatedTopology { .. } | ExceptionKind::SuspectException => Attempt::Retry,
+                    _ => Attempt::Fail(remote_read_error(from, *t)),
+                };
+                self.acks.fail(ack.id, ack.topology_id, failure);
+            }
+        }
+    }
+
+    /// The members of a new topology's write hash: backups that left are no longer waited for
+    /// (`StateConsumerImpl`: `commandAckCollector.onMembersChange`), and the iterations of originators that left are
+    /// dropped (`PublisherHandler`'s view listener).
+    pub(crate) fn members_changed(&self, members: &[Address]) {
+        self.acks.members_changed(members);
+        self.drop_departed_publishers();
+    }
+
     /// `ClusteredGetCommand.invokeAsync`: a local read of the entry. A node that does not read the key's segment
     /// answers `UnsureResponse` (`BaseDistributionInterceptor.visitGetCommand`).
     fn handle_clustered_get(&self, g: ClusteredGet) -> Option<Response> {
@@ -1088,15 +1411,7 @@ impl CacheEngine {
             Err(e) => return Some(exception_response(&e)),
         }
         // read through the interceptor chain: `EntryFactoryImpl.getFromContainer` peeks (no eviction access)
-        let value = self.container.peek(&g.key).map(|e| {
-            let e = e.to_internal();
-            Box::new(ResponseValue::InternalCacheValue(InternalCacheValue { internal_metadata: None,
-                mortal: (e.lifespan >= 0).then_some((e.created, e.lifespan)),
-                transient: (e.max_idle >= 0).then_some((e.last_used, e.max_idle)),
-                metadata: e.metadata,
-                value: e.value,
-            }))
-        });
+        let value = self.container.peek(&g.key).map(|e| Box::new(ResponseValue::InternalCacheValue(internal_value(e.to_internal()))));
         Some(Response::Successful(value))
     }
 
@@ -1121,19 +1436,29 @@ impl CacheEngine {
             return Ok(self.read_local(key));
         }
         let segment = self.segment_of(key)?;
+        let topology = self.current_topology()?;
+        if self.distribution(&topology, segment)?.read_owners.contains(&self.address()) {
+            return Ok(self.read_local(key));
+        }
+        Ok(self.remote_get(key, segment, false).await?.map(|v| (v.value, v.metadata)))
+    }
+
+    /// `remoteGetSingleKey`: the entry as a read owner of `segment` holds it, or the local one once this node has
+    /// become a read owner.
+    async fn remote_get(self: &Arc<Self>, key: &CacheObject, segment: i32, is_write: bool) -> Result<Option<InternalCacheValue>, CacheError> {
         let me = self.address();
         let deadline = tokio::time::Instant::now() + self.cfg.remote_timeout;
         loop {
             let topology = self.current_topology()?;
             let dist = self.distribution(&topology, segment)?;
             if dist.read_owners.contains(&me) {
-                return Ok(self.read_local(key));
+                return Ok(self.read_local(key).and_then(|_| self.container.peek(key)).map(|e| internal_value(e.to_internal())));
             }
             let mut unsure = false;
             for owner in dist.read_owners.iter().filter(|o| **o != me) {
                 let request = CacheRpcCommand {
                     cache_name: self.cfg.name.clone(),
-                    payload: CacheRpcPayload::ClusteredGet(ClusteredGet { key: key.clone(), segment: Some(segment), flags: 0, is_write: false, topology_id: topology.topology_id }),
+                    payload: CacheRpcPayload::ClusteredGet(ClusteredGet { key: key.clone(), segment: Some(segment), flags: 0, is_write, topology_id: topology.topology_id }),
                 }
                 .to_bytes();
                 // `RemoteGetSingleKeyCollector`: the first successful answer wins, an owner that cannot tell or is gone
@@ -1141,7 +1466,7 @@ impl CacheEngine {
                 match self.transport.invoke(owner, request, self.cfg.remote_timeout).await {
                     Ok(Some(Response::Successful(Some(v)))) => {
                         return match *v {
-                            ResponseValue::InternalCacheValue(icv) => Ok(Some((icv.value, icv.metadata))),
+                            ResponseValue::InternalCacheValue(icv) => Ok(Some(icv)),
                             other => Err(CacheError::Remote(format!("Unexpected response from {owner:?}: {other:?}"))),
                         };
                     }
@@ -1223,7 +1548,8 @@ impl CacheEngine {
         self.container.remove(key).is_some()
     }
 
-    /// `size()`: local for a REPL cache (`CallInterceptor.java:625-644`).
+    /// `size()` of this node's entries: the cache's size for a REPL cache (`CallInterceptor.java:625-644`), this node's
+    /// share for a `DIST_SYNC` one (the cluster-wide count is not ported).
     pub fn size(&self) -> usize {
         self.container.len()
     }
@@ -1247,6 +1573,22 @@ impl CacheEngine {
     pub fn decode(request: &[u8]) -> Option<CacheRpcCommand> {
         let _ = ObjectInput::new(request);
         CacheRpcCommand::from_bytes(request).ok()
+    }
+}
+
+/// The lock owner a command's invocation id names.
+fn requestor(id: &CommandInvocationId) -> String {
+    format!("CommandInvocation:{}:{}", id.address.as_ref().map(|a| format!("{a:?}")).unwrap_or_else(|| "local".into()), id.id)
+}
+
+/// An entry as a `ClusteredGetCommand` answers with it.
+fn internal_value(e: InternalCacheEntry) -> InternalCacheValue {
+    InternalCacheValue {
+        internal_metadata: None,
+        mortal: (e.lifespan >= 0).then_some((e.created, e.lifespan)),
+        transient: (e.max_idle >= 0).then_some((e.last_used, e.max_idle)),
+        metadata: e.metadata,
+        value: e.value,
     }
 }
 
@@ -1344,6 +1686,12 @@ impl crate::statetransfer::env::StateTransferEnv for EngineEnv {
 
     fn segment_entries(&self, segment: i32) -> Vec<InternalCacheEntry> {
         self.engine().map(|e| e.container.segment_entries(segment).iter().map(|s| s.to_internal()).collect()).unwrap_or_default()
+    }
+
+    fn members_changed(&self, members: &[Address]) {
+        if let Some(e) = self.engine() {
+            e.members_changed(members);
+        }
     }
 
     fn remove_segments_not(&self, keep: &dyn Fn(i32) -> bool) {

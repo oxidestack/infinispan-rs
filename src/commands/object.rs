@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use crate::protostream::persistence::PrivateMetadata;
+use crate::marshall::marshall_util::{marshall_size, unmarshall_size};
 use crate::protostream::{self, Message};
 use crate::commands::metadata::Metadata;
 use crate::marshall::error::{Error, Result};
@@ -311,5 +312,57 @@ impl ObjectInput<'_> {
             _ => None,
         };
         Ok(InternalCacheValue { value, mortal, transient, metadata, internal_metadata })
+    }
+}
+
+impl ObjectOutput {
+    /// `MarshallUtil.marshallMap` of cache objects: the size, then each key and value.
+    pub(crate) fn write_map(&mut self, entries: &[(CacheObject, CacheObject)]) {
+        marshall_size(&mut self.w, entries.len() as i32);
+        for (key, value) in entries {
+            self.write_cache_object(key);
+            self.write_cache_object(value);
+        }
+    }
+
+    /// `marshallMap(internalMetadataMap)`.
+    pub(crate) fn write_internal_metadata_map(&mut self, entries: &[(CacheObject, Option<PrivateMetadata>)]) {
+        marshall_size(&mut self.w, entries.len() as i32);
+        for (key, metadata) in entries {
+            self.write_cache_object(key);
+            self.write_private_metadata(metadata.as_ref());
+        }
+    }
+}
+
+impl ObjectInput<'_> {
+    /// The size of a marshalled map, which is never `null` here. The entries are read one by one, so a size beyond the
+    /// frame fails at its end without having reserved anything for it.
+    fn read_map_size(&mut self) -> Result<i32> {
+        let size = unmarshall_size(&mut self.r)?;
+        if size < 0 {
+            return Err(Error::Malformed("null or negative map size".into()));
+        }
+        Ok(size)
+    }
+
+    /// `MarshallUtil.unmarshallMap` of cache objects, in the stream's order.
+    pub(crate) fn read_map(&mut self) -> Result<Vec<(CacheObject, CacheObject)>> {
+        let size = self.read_map_size()?;
+        let mut entries = Vec::new();
+        for _ in 0..size {
+            entries.push((self.read_cache_object()?, self.read_cache_object()?));
+        }
+        Ok(entries)
+    }
+
+    /// `unmarshallMap` of an `internalMetadataMap`.
+    pub(crate) fn read_internal_metadata_map(&mut self) -> Result<Vec<(CacheObject, Option<PrivateMetadata>)>> {
+        let size = self.read_map_size()?;
+        let mut entries = Vec::new();
+        for _ in 0..size {
+            entries.push((self.read_cache_object()?, self.read_private_metadata()?));
+        }
+        Ok(entries)
     }
 }

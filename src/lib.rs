@@ -45,11 +45,16 @@
 //! coordinator ([`topology::cluster_topology_manager`]) and per-node ([`topology::local_topology_manager`])
 //! managers that drive the four-phase rebalance over a [`topology::transport::TopologyTransport`] (the
 //! real jgroups-rs channel in [`topology::jgroups_transport`], an in-memory cluster in
-//! [`topology::testing`]).
+//! [`topology::testing`]). `ch` also has the distributed hash, [`ch::default_consistent_hash`] with its
+//! factories, which topologies carry, and key segments with groups ([`ch::key_partitioner`]).
+//!
+//! A cache is replicated or distributed (`DIST_SYNC`, [`cache::write_pipeline::CacheConfig::distributed`]): the
+//! primary owner of a segment sends its backups the writes in the order [`cache::triangle::TriangleOrderManager`]
+//! numbers them, and each backup acks the write's originator.
 
 //! `manager` is the cluster executor: registered functions and runnables submitted to all or one of the members.
 
-//! `commands` and `cache` are the REPL_SYNC non-transactional write path:
+//! `commands` and `cache` are the synchronous non-transactional write path:
 //! `SingleRpcCommand`-wrapped `PutKeyValue`/`Compute`/`Replace`/`Remove`/`Clear` commands and
 //! `ClusteredGet` with byte-exact externalizers (against `tests/vectors/write_commands.hex`, from the real
 //! Infinispan marshaller), the `BiFunctionMapper` that carries a registered `compute` function, and

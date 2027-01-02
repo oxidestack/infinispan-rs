@@ -1,6 +1,7 @@
-//! The Rust member of the mixed cluster: `cluster_node <stack file> <cluster> <name> [<site> <rack> <machine>]`, a
-//! REPL_SYNC cache "repl" with the schema of upstream-tools/topology-vectors' AppTypes. It speaks the lines of
-//! upstream-tools/cluster's ClusterMember.java; upstream-tools/cluster/cluster.py drives both.
+//! The Rust member of the mixed cluster: `cluster_node <stack file> <cluster> <name> [<owners> [<site> <rack>
+//! <machine>]]`, a cache "repl", REPL_SYNC or, with a number of owners that is not 0, DIST_SYNC, with the schema of
+//! upstream-tools/topology-vectors' AppTypes. It speaks the lines of upstream-tools/cluster's ClusterMember.java;
+//! upstream-tools/cluster/cluster.py drives both.
 
 use std::io::BufRead;
 use std::num::NonZeroUsize;
@@ -9,14 +10,20 @@ use std::time::Duration;
 
 use infinispan::cache::cluster_node::ClusterNode;
 use infinispan::cache::encoder_cache::Cache;
+use infinispan::cache::stream::{CacheStream, StreamIterator};
 use infinispan::cache::write_pipeline::CacheConfig;
+use infinispan::commands::metadata::{Expiry, Metadata};
 use infinispan::commands::object::{CacheObject, UserValue};
+use infinispan::commands::write::flags;
+use infinispan::commands::stream::StreamItem;
 use infinispan::manager::{CacheManager, ClusterExecutionPolicy, ClusterExecutor};
 use infinispan::marshall::primitives::PrimitiveValue;
-use infinispan::marshall::schema::{BiFunction, JavaHashCode, ManagerFunction, Runnable, Schema};
+use infinispan::marshall::schema::{BiFunction, CacheConsumer, EntryFunction, EntryPredicate, FlatMapper, JavaHashCode, ManagerFunction, Runnable, Schema};
 use infinispan::topology::messages::{ExceptionKind, Throwable};
 use infinispan::protostream::{self, Message, TagReader, TagWriter, TypeRef};
 use infinispan::remoting::transport::TransportTopology;
+use infinispan::topology::cache_topology::ConsistentHash;
+use infinispan::topology::support::BoxFuture;
 use infinispan::topology::transport::TopologyTransport;
 
 /// The messages of `AppTypes` that hold one string in field 1.
@@ -51,6 +58,196 @@ macro_rules! one_string_message {
 
 one_string_message!(Key, 100002);
 one_string_message!(Append, 100003);
+one_string_message!(EntryNamed, 100005);
+
+/// An entry's key, or with `true` its item's name.
+struct EntryPart(bool);
+
+impl Message for EntryPart {
+    const TYPE: TypeRef<'static> = TypeRef::Id(100006);
+
+    fn encode(&self, w: &mut TagWriter) -> protostream::Result<()> {
+        w.write_bool(1, self.0);
+        Ok(())
+    }
+
+    fn decode(r: &mut TagReader<'_>) -> protostream::Result<Self> {
+        let mut name = false;
+        loop {
+            match r.read_tag()? {
+                0 => return Ok(EntryPart(name)),
+                8 => name = r.read_bool()?,
+                tag => {
+                    r.skip_field(tag)?;
+                }
+            }
+        }
+    }
+}
+
+impl EntryPredicate for EntryNamed {
+    fn test_entry(&self, _key: &CacheObject, value: &CacheObject) -> infinispan::marshall::Result<bool> {
+        Ok(name(Some(value.clone())).starts_with(&self.0))
+    }
+}
+
+impl EntryFunction for EntryPart {
+    fn apply_entry(&self, key: &CacheObject, value: &CacheObject) -> infinispan::marshall::Result<CacheObject> {
+        Ok(if self.0 { CacheObject::string(&name(Some(value.clone()))) } else { key.clone() })
+    }
+}
+
+/// `AppTypes.Keep`, which keeps the value it computes on.
+struct Keep;
+
+/// `AppTypes.RemoveKey`, which removes the key a `forEach` gives it.
+struct RemoveKey;
+
+/// `AppTypes.Relifespan`, which gives the entry a `forEach` gives it this many milliseconds to live.
+struct Relifespan(i64);
+
+struct Letters;
+struct GroupAndCount;
+
+macro_rules! empty_message {
+    ($name:ident, $id:literal) => {
+        impl Message for $name {
+            const TYPE: TypeRef<'static> = TypeRef::Id($id);
+
+            fn encode(&self, _w: &mut TagWriter) -> protostream::Result<()> {
+                Ok(())
+            }
+
+            fn decode(r: &mut TagReader<'_>) -> protostream::Result<Self> {
+                loop {
+                    match r.read_tag()? {
+                        0 => return Ok($name),
+                        tag => {
+                            r.skip_field(tag)?;
+                        }
+                    }
+                }
+            }
+        }
+    };
+}
+
+empty_message!(Keep, 100020);
+empty_message!(RemoveKey, 100021);
+// `AppTypes.Letters`, a `flatMap`, and `AppTypes.GroupAndCount`, a collector's supplier.
+empty_message!(Letters, 100023);
+empty_message!(GroupAndCount, 100024);
+
+impl FlatMapper for Letters {
+    fn apply(&self, value: &CacheObject) -> infinispan::marshall::Result<Vec<CacheObject>> {
+        Ok(value.as_str().unwrap_or_default().chars().map(|c| CacheObject::string(&c.to_string())).collect())
+    }
+}
+
+impl Message for Relifespan {
+    const TYPE: TypeRef<'static> = TypeRef::Id(100022);
+
+    fn encode(&self, w: &mut TagWriter) -> protostream::Result<()> {
+        w.write_int64(1, self.0);
+        Ok(())
+    }
+
+    fn decode(r: &mut TagReader<'_>) -> protostream::Result<Self> {
+        let mut millis = 0;
+        loop {
+            match r.read_tag()? {
+                0 => return Ok(Relifespan(millis)),
+                8 => millis = r.read_int64()?,
+                tag => {
+                    r.skip_field(tag)?;
+                }
+            }
+        }
+    }
+}
+
+impl BiFunction for Keep {
+    fn apply(&self, _key: &CacheObject, value: Option<&CacheObject>) -> infinispan::marshall::Result<Option<CacheObject>> {
+        Ok(value.cloned())
+    }
+}
+
+/// `Flag.ZERO_LOCK_ACQUISITION_TIMEOUT, FAIL_SILENTLY, IGNORE_RETURN_VALUES`, as Keycloak's consumers write.
+const SILENTLY: i64 = flags::ZERO_LOCK_ACQUISITION_TIMEOUT | flags::FAIL_SILENTLY | flags::IGNORE_RETURN_VALUES;
+
+impl CacheConsumer for RemoveKey {
+    fn accept<'a>(&'a self, cache: &'a Cache, item: &'a StreamItem) -> BoxFuture<'a, infinispan::marshall::Result<()>> {
+        Box::pin(async move {
+            if let StreamItem::Object(key) = item
+                && let Err(e) = cache.with_flags(SILENTLY).remove(key).await
+            {
+                log::warn!("forEach remove: {e}");
+            }
+            Ok(())
+        })
+    }
+}
+
+impl CacheConsumer for Relifespan {
+    fn accept<'a>(&'a self, cache: &'a Cache, item: &'a StreamItem) -> BoxFuture<'a, infinispan::marshall::Result<()>> {
+        Box::pin(async move {
+            if let StreamItem::Entry(e) = item {
+                let metadata = Metadata { expiry: Expiry::Expirable { lifespan: self.0, max_idle: -1 }, version: None };
+                let keep = UserValue::of(&Keep).map_err(|e| infinispan::marshall::error::Error::Malformed(e.to_string()))?;
+                if let Err(e) = cache.with_flags(SILENTLY).compute_if_present_with_metadata(&e.key, keep, metadata).await {
+                    log::warn!("forEach lifespan: {e}");
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+/// A key or a mapped object as the member's line protocol writes it.
+fn written(o: &CacheObject) -> String {
+    match o {
+        CacheObject::User(u) => u.message::<Key>().map_or_else(|e| format!("undecodable:{e}"), |k| format!("@{}", k.0)),
+        other => other.as_str().map_or_else(|| format!("unexpected:{other:?}"), ToString::to_string),
+    }
+}
+
+/// `stream ... <filter> <map>`: a filter on the values' prefix or `-`, and `key`, `name` or `-`.
+fn stream(cache: &Cache, filter: &str, map: &str) -> Result<CacheStream, Box<dyn std::error::Error>> {
+    let mut s = cache.entry_stream().distributed_batch_size(7);
+    if filter != "-" {
+        s = s.filter(UserValue::of(&EntryNamed(filter.into()))?);
+    }
+    if map != "-" {
+        s = s.map(UserValue::of(&EntryPart(map == "name"))?);
+    }
+    Ok(s)
+}
+
+/// How many results an iteration gave, and the sum of their Java hash codes: an entry twice or not at all changes both.
+#[derive(Default)]
+struct Results {
+    count: usize,
+    hash: i32,
+}
+
+impl Results {
+    /// Reads up to `n` results; false once the iterator ended.
+    async fn read(&mut self, i: &mut StreamIterator, n: usize) -> Result<bool, Box<dyn std::error::Error>> {
+        for _ in 0..n {
+            let Some(item) = i.next().await? else { return Ok(false) };
+            let result = match item {
+                StreamItem::Entry(e) => format!("{}={}", written(&e.key), name(Some(e.value))),
+                StreamItem::Object(o) => written(&o),
+            };
+            self.count += 1;
+            self.hash = self.hash.wrapping_add(java_string_hash(&result));
+        }
+        Ok(true)
+    }
+}
+
+/// An iteration `sopen` started and `sdrain` finishes.
+type Held = Option<(StreamIterator, Results)>;
 
 #[derive(PartialEq)]
 struct Item {
@@ -249,6 +446,11 @@ fn item(name: String) -> CacheObject {
     object(&Item { name, version: 1 })
 }
 
+/// `<prefix>0`.. with the values `fill` writes.
+fn batch(prefix: &str, n: usize) -> Vec<(CacheObject, CacheObject)> {
+    (0..n).map(|i| (key(&format!("{prefix}{i}")), item(format!("v{i}")))).collect()
+}
+
 fn name(value: Option<CacheObject>) -> String {
     match value {
         None => "null".into(),
@@ -278,7 +480,7 @@ impl log::Log for Stderr {
     fn flush(&self) {}
 }
 
-async fn answer(node: &ClusterNode, cache: &Cache, p: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
+async fn answer(node: &ClusterNode, cache: &Cache, held: &mut Held, p: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
     let local = |k: &str| cache.engine().local_get(&key(k));
     Ok(match *p {
         ["put", k, v] => format!("OK {}", name(cache.put(&key(k), &item(v.into())).await?)),
@@ -291,7 +493,7 @@ async fn answer(node: &ClusterNode, cache: &Cache, p: &[&str]) -> Result<String,
             // a type id no member has registered, under a key a Java member is the primary of, so it arrives there
             let alien = infinispan::protostream::wrapped::Value::Message { ty: TypeRef::Id(100009), body: Vec::new().into() };
             let t = node.node.ltm.cache_topology(cache.name()).ok_or("no topology")?;
-            let ch = t.current_ch.as_ref().ok_or("no consistent hash")?.as_replicated();
+            let ch = t.current_ch.as_ref().ok_or("no consistent hash")?;
             let me = node.transport.address();
             let mut remote = None;
             for i in 0..1000 {
@@ -316,6 +518,25 @@ async fn answer(node: &ClusterNode, cache: &Cache, p: &[&str]) -> Result<String,
             }
             "OK".into()
         }
+        ["fillall", prefix, n] => {
+            cache.put_all(&batch(prefix, n.parse()?)).await?;
+            "OK".into()
+        }
+        ["refill", prefix, n] => {
+            let entries = batch(prefix, n.parse()?);
+            let previous = cache.get_and_put_all(&entries).await?;
+            // the values are written again as they are, so each previous one is the one being written
+            let same = previous.into_iter().filter(|(k, v)| entries.iter().any(|(key, value)| key == k && name(Some(v.clone())) == name(Some(value.clone())))).count();
+            format!("OK {same}")
+        }
+        ["read", k] => format!("VALUE {}", name(cache.get(&key(k)).await?)),
+        ["checkr", prefix, n] => {
+            let mut bad = 0;
+            for i in 0..n.parse::<usize>()? {
+                bad += usize::from(name(cache.get(&key(&format!("{prefix}{i}"))).await?) != format!("v{i}"));
+            }
+            format!("BAD {bad}")
+        }
         ["check", prefix, n] => {
             let bad = (0..n.parse::<usize>()?).filter(|i| name(local(&format!("{prefix}{i}"))) != format!("v{i}")).count();
             format!("BAD {bad}")
@@ -338,12 +559,48 @@ async fn answer(node: &ClusterNode, cache: &Cache, p: &[&str]) -> Result<String,
             let names: Vec<&str> = seen.split(';').map(|s| s.split('=').next().unwrap_or_default()).collect();
             format!("OK {}", names.join(";"))
         }
+        ["stream", "count", filter, map] => format!("OK {}", stream(cache, filter, map)?.count().await?),
+        ["stream", "iterate", filter, map] => {
+            let mut seen = Results::default();
+            seen.read(&mut stream(cache, filter, map)?.iterator(), usize::MAX).await?;
+            format!("OK {} {}", seen.count, seen.hash)
+        }
+        ["collect", filter] => {
+            let s = stream(cache, filter, "name")?.flat_map(UserValue::of(&Letters)?);
+            let groups = s.group_and_count(UserValue::of(&GroupAndCount)?).await?;
+            let mut groups: Vec<_> = groups.iter().map(|(letter, n)| format!("{}={n}", letter.as_str().unwrap_or("?"))).collect();
+            groups.sort();
+            format!("OK {}", groups.join(","))
+        }
+        ["foreach", "remove", prefix] => {
+            stream(cache, prefix, "key")?.for_each(UserValue::of(&RemoveKey)?).await?;
+            "OK".into()
+        }
+        ["foreach", "lifespan", prefix, millis] => {
+            stream(cache, prefix, "-")?.for_each(UserValue::of(&Relifespan(millis.parse()?))?).await?;
+            "OK".into()
+        }
+        ["sopen", filter, map] => {
+            let mut i = stream(cache, filter, map)?.iterator();
+            let mut seen = Results::default();
+            seen.read(&mut i, 50).await?;
+            let count = seen.count;
+            *held = Some((i, seen));
+            format!("OK {count}")
+        }
+        ["sdrain"] => {
+            let (mut i, mut seen) = held.take().ok_or("no stream is open")?;
+            seen.read(&mut i, usize::MAX).await?;
+            format!("OK {} {}", seen.count, seen.hash)
+        }
         ["size"] => format!("SIZE {}", cache.size()),
         ["view"] => format!("VIEW {}", node.transport.members().len()),
         ["topology"] => {
             let t = node.node.ltm.cache_topology(cache.name()).ok_or("no topology")?;
-            let ch = t.current_ch.as_ref().ok_or("no consistent hash")?.as_replicated();
-            let table = ch.routing_table_as_string(|_| String::new());
+            let table = match t.current_ch.as_ref().ok_or("no consistent hash")? {
+                ConsistentHash::Replicated(ch) => ch.routing_table_as_string(|_| String::new()),
+                ConsistentHash::Distributed(ch) => ch.routing_table_as_string(),
+            };
             format!("TOPOLOGY {} {:?} {} {}", t.topology_id, t.phase, t.members().len(), java_string_hash(&table))
         }
         _ => format!("ERROR unknown command {p:?}"),
@@ -355,12 +612,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     log::set_logger(&Stderr).map_err(|e| e.to_string())?;
     log::set_max_level(log::LevelFilter::Info);
     let args: Vec<String> = std::env::args().collect();
-    let [_, stack, cluster, name_of_node, location @ ..] = &args[..] else {
-        return Err("cluster_node <stack file> <cluster> <name> [<site> <rack> <machine>]".into());
+    let [_, stack, cluster, name_of_node, options @ ..] = &args[..] else {
+        return Err("cluster_node <stack file> <cluster> <name> [<owners> [<site> <rack> <machine>]]".into());
     };
-    let topology = match location {
-        [] => TransportTopology::default(),
-        [site, rack, machine] => TransportTopology { site: Some(site.clone()), rack: Some(rack.clone()), machine: Some(machine.clone()) },
+    let owners: i32 = options.first().map_or(Ok(0), |n| n.parse())?;
+    let topology = match options {
+        [] | [_] => TransportTopology::default(),
+        [_, site, rack, machine] => TransportTopology { site: Some(site.clone()), rack: Some(rack.clone()), machine: Some(machine.clone()) },
         _ => return Err("a node is at a site, rack and machine, or nowhere".into()),
     };
 
@@ -372,11 +630,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     schema.manager_function::<Report>()?;
     schema.manager_function::<Fail>()?;
     schema.runnable::<Record>()?;
+    schema.entry_predicate::<EntryNamed>()?;
+    schema.entry_function::<EntryPart>()?;
+    schema.bi_function::<Keep>()?;
+    schema.cache_consumer::<RemoveKey>()?;
+    schema.cache_consumer::<Relifespan>()?;
+    schema.flat_mapper::<Letters>()?;
+    schema.group_and_count::<GroupAndCount>()?;
     let schema = Arc::new(schema);
     let stack = std::fs::read_to_string(stack)?;
     let node = ClusterNode::start_with_topology(&stack, cluster, Duration::from_secs(60), schema.clone(), &topology).await?;
     node.manager().register_component(Arc::new(Seen { name: name_of_node.clone(), ran: Mutex::default() }));
     let mut config = CacheConfig::new("repl").with_schema(schema);
+    if owners > 0 {
+        config = config.distributed(owners);
+    }
     config.remote_timeout = Duration::from_secs(30);
     config.state_transfer_timeout = Duration::from_secs(60);
     let (cache, _) = node.start_cache(config).await.map_err(|e| e.0)?;
@@ -388,6 +656,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = tx.send(line);
         }
     });
+    let mut held = None;
     while let Some(line) = lines.recv().await {
         let p: Vec<&str> = line.split(' ').collect();
         if p == ["leave"] {
@@ -395,7 +664,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("LEFT");
             return Ok(());
         }
-        match answer(&node, &cache, &p).await {
+        match answer(&node, &cache, &mut held, &p).await {
             Ok(a) => println!("{a}"),
             Err(e) => println!("ERROR {e}"),
         }
