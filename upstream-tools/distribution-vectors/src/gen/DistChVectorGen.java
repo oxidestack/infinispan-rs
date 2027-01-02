@@ -54,11 +54,22 @@ public class DistChVectorGen {
 
    static float[] factors(int variant, int[] step) {
       if (variant == 0) return null;
+      if (variant >= 5) return overflowing(variant, step);
       float[] cf = new float[step.length];
       for (int i = 0; i < step.length; i++) {
          int m = step[i];
          cf[i] = variant == 1 ? 1f : variant == 2 ? (m % 3 == 0 ? 2f : m % 3 == 1 ? 1f : 0.5f)
                : variant == 3 ? (m % 4 == 3 && step.length > 1 ? 0f : 1f) : (m == 2 || m == 7 ? 100f : 1f);
+      }
+      return cf;
+   }
+
+   /** Factors whose sum is not finite: some infinite, all infinite, or each finite. */
+   static float[] overflowing(int variant, int[] step) {
+      float[] cf = new float[step.length];
+      for (int i = 0; i < step.length; i++) {
+         boolean huge = variant == 6 || i % 2 == 0;
+         cf[i] = huge ? (variant == 7 ? Float.MAX_VALUE : Float.POSITIVE_INFINITY) : 1f;
       }
       return cf;
    }
@@ -113,6 +124,10 @@ public class DistChVectorGen {
                chain(out, kind, f.getValue(), pool, 2, 7, 0, CHAIN);
                chain(out, kind, f.getValue(), pool, 2, 256, 0, new int[][]{{0, 1, 2, 3, 4}, {0, 2, 3, 4, 5}});
                chain(out, kind, f.getValue(), pool, 1, 256, 0, new int[][]{{0, 1, 2}, {0, 1, 2, 3}});
+            }
+            // SyncConsistentHashFactory never ends on most of these
+            for (int variant = 5; variant <= 7 && kind.equals("default"); variant++) {
+               for (int owners = 1; owners <= 2; owners++) chain(out, kind, f.getValue(), "plain", owners, 60, variant, CHAIN);
             }
             int[] everyone = new int[24];
             for (int i = 0; i < everyone.length; i++) everyone[i] = i;

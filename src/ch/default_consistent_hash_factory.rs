@@ -6,7 +6,9 @@ use super::address::{Address, CapacityFactors};
 use super::default_consistent_hash::DefaultConsistentHash;
 use super::ownership_statistics::OwnershipStatistics;
 
-/// `checkCapacityFactors` (`AbstractConsistentHashFactory.java`).
+/// `checkCapacityFactors` (`AbstractConsistentHashFactory.java`). Factors whose sum is not finite pass, as in Java: this
+/// placement ends on them, unlike `SyncConsistentHashFactory`'s. Not a number passes in Java and breaks a later member
+/// change (`IndexOutOfBoundsException`): it is refused here.
 fn check_capacity_factors(members: &[Address], capacity_factors: Option<&CapacityFactors>) -> Result<(), String> {
     if members.is_empty() {
         return Err("Can't construct a consistent hash without any members".into());

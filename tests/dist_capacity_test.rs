@@ -1,10 +1,11 @@
-//! `distribution/ch/CapacityFactorsFunctionalTest` and `distribution/ZeroCapacityNodeTest#testCapacityFactors`: members
+//! `distribution/ch/CapacityFactorsFunctionalTest` and `distribution/ZeroCapacityNodeTest`'s `DIST_SYNC` tests: members
 //! with capacity factors joining the in-memory cluster, as the installed topology sees them.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use infinispan::cache::testing::ReplCluster;
-use infinispan::cache::write_pipeline::CacheConfig;
+use infinispan::cache::write_pipeline::{CacheConfig, CacheError};
 use infinispan::ch::address::CapacityFactors;
 use infinispan::ch::ownership_statistics::OwnershipStatistics;
 use infinispan::topology::cache_topology::ConsistentHash;
@@ -77,4 +78,54 @@ async fn test_zero_capacity_node_capacity_factors() {
     check(c.nodes.cache_topology(1, CACHE).unwrap().read_consistent_hash().unwrap());
     c.cache(zero, CACHE).put(&s("key"), &s("value")).await.unwrap();
     assert_eq!(c.cache(zero, CACHE).get(&s("key")).await.unwrap(), Some(s("value")));
+}
+
+/// `testZeroCapacityFactorNodeStartsFirst`: members of capacity 0 wait for one that can hold the cache.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_zero_capacity_factor_node_starts_first() {
+    let c = Arc::new(ReplCluster::start(3, &[]).await);
+    let start = |node: usize, factor: f32| {
+        let c = c.clone();
+        tokio::spawn(async move { c.start_cache_with(node, CACHE, member(factor)(CacheConfig::new(CACHE))).await.map(drop) })
+    };
+    let (first, second) = (start(0, 0.0), start(2, 0.0));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!first.is_finished() && !second.is_finished(), "a cache without capacity started");
+    start(1, 1.0).await.unwrap().expect("the member with capacity starts");
+    for waiting in [first, second] {
+        tokio::time::timeout(Duration::from_secs(10), waiting).await.expect("the waiting member starts").unwrap().unwrap();
+    }
+    let ConsistentHash::Distributed(ch) = read_hash(&c, 3).await else { panic!("a distributed hash") };
+    let factors = ch.capacity_factors().unwrap();
+    for (node, factor) in [(0, 0.0), (1, 1.0), (2, 0.0)] {
+        assert_eq!(factors.get(&c.address(node)), Some(factor), "node {node}");
+    }
+    c.cache(0, CACHE).put(&s("key"), &s("value")).await.unwrap();
+    assert_eq!(c.cache(0, CACHE).get(&s("key")).await.unwrap(), Some(s("value")));
+}
+
+/// `testOnlyZeroCapacityNodesRemain`: without a member of capacity there is no new topology and a read times out; one
+/// that joins makes the cache work again, empty.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_only_zero_capacity_nodes_remain() {
+    let configure = |factor: f32| move |c: CacheConfig| member(factor)(CacheConfig { remote_timeout: Duration::from_millis(500), ..c });
+    let c = ReplCluster::start(3, &[]).await;
+    for (node, factor) in [(1, 1.0), (0, 0.0), (2, 0.0)] {
+        c.start_cache_with(node, CACHE, configure(factor)(CacheConfig::new(CACHE))).await.expect("started");
+    }
+    read_hash(&c, 3).await;
+    c.cache(2, CACHE).put(&s("key"), &s("value")).await.unwrap();
+    c.kill_node(1);
+    let read = c.cache(2, CACHE).get(&s("key")).await;
+    assert!(matches!(read, Err(CacheError::Timeout(_))), "{read:?}");
+
+    let node = c.nodes.add_node();
+    c.nodes.install_view(&[0, 2, node], false);
+    c.nodes.start_node(node).await;
+    c.start_cache_with(node, CACHE, configure(1.0)(CacheConfig::new(CACHE))).await.expect("joined");
+    c.nodes.wait_for_no_rebalance(&[0, 2, node], CACHE, Duration::from_secs(20)).await.unwrap();
+    c.wait_for_engines(Duration::from_secs(20)).await;
+    assert_eq!(c.cache(2, CACHE).get(&s("key")).await.unwrap(), None);
+    c.cache(2, CACHE).put(&s("key"), &s("again")).await.unwrap();
+    assert_eq!(c.cache(0, CACHE).get(&s("key")).await.unwrap(), Some(s("again")));
 }
