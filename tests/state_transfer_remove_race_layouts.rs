@@ -1,0 +1,225 @@
+//! A removal that reaches a joining member while the state holding the removed entry is on its way to it: the member
+//! looks the key up, finds nothing to remove, the state puts the entry, and only then the removal commits. Infinispan
+//! commits the removal of a missing key (`CallInterceptor.visitRemoveCommand` marks the entry removed), so the order
+//! of the two does not matter. Each test holds the messages in that order instead of hoping for it.
+
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use infinispan::cache::encoder_cache::Cache;
+use infinispan::cache::testing::ReplCluster;
+use infinispan::cache::time_service::ControlledTimeService;
+use infinispan::cache::write_pipeline::{AfterApplyHook, CacheConfig, ExecuteHook};
+use infinispan::ch::address::Address;
+use infinispan::commands::object::{CacheObject, UserValue};
+use infinispan::commands::write::WriteCommand;
+use infinispan::marshall::schema::{BiFunction, Schema};
+use infinispan::protostream::{self, Message, TagReader, TagWriter, TypeRef};
+use infinispan::topology::support::BoxFuture;
+use tokio::sync::watch;
+
+mod common_dist_cache;
+use common_dist_cache::*;
+
+/// A function that returns no value: a compute with it removes the entry.
+struct Nothing;
+
+impl Message for Nothing {
+    const TYPE: TypeRef<'static> = TypeRef::Id(100_003);
+
+    fn encode(&self, _w: &mut TagWriter) -> protostream::Result<()> {
+        Ok(())
+    }
+
+    fn decode(r: &mut TagReader<'_>) -> protostream::Result<Self> {
+        loop {
+            match r.read_tag()? {
+                0 => return Ok(Nothing),
+                tag => _ = r.skip_field(tag)?,
+            }
+        }
+    }
+}
+
+impl BiFunction for Nothing {
+    fn apply(&self, _key: &CacheObject, _value: Option<&CacheObject>) -> infinispan::marshall::Result<Option<CacheObject>> {
+        Ok(None)
+    }
+}
+
+/// A point something arrives at once and stays until it is let through.
+struct Gate {
+    arrived: watch::Sender<bool>,
+    open: watch::Sender<bool>,
+}
+
+impl Gate {
+    fn new() -> Arc<Self> {
+        Arc::new(Self { arrived: watch::channel(false).0, open: watch::channel(false).0 })
+    }
+
+    async fn hold(&self) {
+        self.arrived.send_replace(true);
+        self.open.subscribe().wait_for(|v| *v).await.unwrap();
+    }
+
+    async fn arrived(&self) {
+        tokio::time::timeout(Duration::from_secs(10), self.arrived.subscribe().wait_for(|v| *v)).await.expect("arrived").unwrap();
+    }
+
+    fn open(&self) {
+        self.open.send_replace(true);
+    }
+}
+
+/// Holds the first chunk of state the joiner is about to apply and remembers its segment.
+struct HoldState {
+    gate: Arc<Gate>,
+    segment: AtomicI32,
+}
+
+impl ExecuteHook for HoldState {
+    fn before_state_apply(self: Arc<Self>, _local: &Address, segment: i32) -> BoxFuture<'static, ()> {
+        let _ = self.segment.compare_exchange(-1, segment, Ordering::SeqCst, Ordering::SeqCst);
+        Box::pin(async move { self.gate.hold().await })
+    }
+}
+
+/// Holds the write of `key` on the joiner after it was applied there and before it is committed.
+struct HoldWrite {
+    gate: Arc<Gate>,
+    key: CacheObject,
+    held: AtomicBool,
+}
+
+impl AfterApplyHook for HoldWrite {
+    fn after_apply(self: Arc<Self>, _local: &Address, command: &WriteCommand, _origin_local: bool) -> BoxFuture<'static, ()> {
+        let hit = command.key() == Some(&self.key) && !self.held.swap(true, Ordering::SeqCst);
+        Box::pin(async move {
+            if hit {
+                self.gate.hold().await;
+            }
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Op {
+    Remove,
+    RemoveIf,
+    Replace,
+    Compute,
+    ComputeIfPresent,
+    Expire,
+}
+
+const LIFESPAN: Duration = Duration::from_secs(60);
+
+/// `owners` is `None` for a `REPL_SYNC` cache, else the owners of a `DIST_SYNC` one.
+async fn race(owners: Option<i32>, op: Op) {
+    let mut schema = Schema::default();
+    schema.bi_function::<Nothing>().unwrap();
+    let schema = Arc::new(schema);
+    let configure = move |c: CacheConfig| {
+        let c = CacheConfig { num_segments: 8, await_initial_transfer: false, ..c }.with_schema(schema.clone());
+        match owners {
+            Some(n) => c.distributed(n),
+            None => c,
+        }
+    };
+    let c = Arc::new(ReplCluster::start_with(2, &[CACHE], &configure).await);
+    let ts = Arc::new(ControlledTimeService::new());
+    for node in 0..2 {
+        c.set_time_service(node, ts.clone());
+    }
+    let keys: Vec<CacheObject> = (0..64).map(|i| s(&format!("k{i}"))).collect();
+    for key in &keys {
+        c.cache(0, CACHE).put_with_lifespan(key, &s("old"), LIFESPAN).await.unwrap();
+    }
+
+    let state = Arc::new(HoldState { gate: Gate::new(), segment: AtomicI32::new(-1) });
+    let joiner = c.add_started_node();
+    c.nodes.start_node(joiner).await;
+    c.start_cache_with_engine_hook(joiner, CACHE, configure(CacheConfig::new(CACHE)), state.clone()).await.expect("joined");
+    c.set_time_service(joiner, ts.clone());
+    state.gate.arrived().await;
+    let cache: Cache = c.cache(joiner, CACHE);
+    let segment = state.segment.load(Ordering::SeqCst);
+    let key = keys.iter().find(|k| cache.engine().segment_of(k).unwrap() == segment).expect("a key of the held segment").clone();
+
+    let write = Arc::new(HoldWrite { gate: Gate::new(), key: key.clone(), held: AtomicBool::new(false) });
+    cache.engine().set_after_apply_hook(Some(write.clone()));
+    let (c2, k2) = (c.clone(), key.clone());
+    let primary = c.index_of(&c.cache(0, CACHE).engine().owners_of(&key).unwrap().0);
+    if op == Op::Expire {
+        ts.advance(LIFESPAN.as_millis() as i64 + 1);
+    }
+    let running = tokio::spawn(async move {
+        let cache = c2.cache(0, CACHE);
+        match op {
+            Op::Remove => _ = cache.remove(&k2).await.unwrap(),
+            Op::RemoveIf => assert!(cache.remove_if(&k2, &s("old")).await.unwrap()),
+            Op::Replace => _ = cache.replace(&k2, &s("new")).await.unwrap(),
+            Op::Compute => _ = cache.compute(&k2, UserValue::of(&Nothing).unwrap()).await.unwrap(),
+            Op::ComputeIfPresent => _ = cache.compute_if_present(&k2, UserValue::of(&Nothing).unwrap()).await.unwrap(),
+            // a read of an expired entry on its primary starts the removal
+            Op::Expire => assert_eq!(c2.cache(primary, CACHE).get(&k2).await.unwrap(), None),
+        }
+    });
+
+    // the write has looked the key up on the joiner, which does not hold it yet
+    write.gate.arrived().await;
+    state.gate.open();
+    eventually("the state is applied", || cache.engine().container.peek_including_expired(&key).is_some()).await;
+    write.gate.open();
+    running.await.unwrap();
+
+    let nodes: Vec<usize> = (0..=joiner).collect();
+    c.nodes.wait_for_no_rebalance(&nodes, CACHE, Duration::from_secs(20)).await.unwrap();
+    c.wait_for_engines(Duration::from_secs(20)).await;
+    let write_owners = common_dist_cache::owners(&c, 0, &key);
+    for node in nodes {
+        let engine = c.cache(node, CACHE).engine().clone();
+        if op == Op::Replace {
+            assert_eq!(engine.local_get(&key), write_owners.contains(&node).then(|| s("new")), "node {node}");
+        } else {
+            eventually("the removed entry is gone from every node", || engine.container.peek_including_expired(&key).is_none()).await;
+        }
+    }
+}
+
+macro_rules! races {
+    ($($module:ident: $owners:expr),*) => {$(
+        mod $module {
+            use super::*;
+
+            #[tokio::test(flavor = "multi_thread")]
+            async fn remove() {
+                race($owners, Op::Remove).await;
+            }
+            #[tokio::test(flavor = "multi_thread")]
+            async fn remove_if() {
+                race($owners, Op::RemoveIf).await;
+            }
+            #[tokio::test(flavor = "multi_thread")]
+            async fn replace() {
+                race($owners, Op::Replace).await;
+            }
+            #[tokio::test(flavor = "multi_thread")]
+            async fn compute() {
+                race($owners, Op::Compute).await;
+            }
+            #[tokio::test(flavor = "multi_thread")]
+            async fn compute_if_present() {
+                race($owners, Op::ComputeIfPresent).await;
+            }
+            #[tokio::test(flavor = "multi_thread")]
+            async fn expiration() {
+                race($owners, Op::Expire).await;
+            }
+        }
+    )*};
+}
+
+races!(repl_sync: None, one_owner: Some(1), two_owners: Some(2));

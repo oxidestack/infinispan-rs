@@ -1370,10 +1370,6 @@ impl CacheEngine {
         let p = self.perform_loaded(&cmd, false, loaded).map_err(Attempt::Fail)?;
         self.run_hook(&cmd, false).await;
         self.check_topology_after_apply(&cmd, &dist.write_owners)?;
-        if p.mutation.is_none() && matches!(backup.operation, BackupOperation::Remove { .. }) {
-            // nothing to remove yet, but state transfer must not bring the key back
-            self.commit_manager.commit(&key_bytes(&key), CommitFlag::Normal, segment, || {});
-        }
         self.commit(p.mutation, false);
         Ok(())
     }

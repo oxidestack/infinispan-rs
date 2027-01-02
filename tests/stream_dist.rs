@@ -440,6 +440,10 @@ async fn for_each_reaches_every_entry_through_a_join_and_a_leave() {
     c.kill_node(2);
     removing.await.unwrap().unwrap();
     assert_eq!(*REACHED.lock().unwrap(), (0..300).map(|i| format!("k{i}")).collect());
+    c.nodes.wait_for_no_rebalance(&[0, 1, 3], CACHE, Duration::from_secs(20)).await.unwrap();
+    c.wait_for_engines(Duration::from_secs(20)).await;
+    // and none comes back on a member that received state while they were removed
+    eventually("no removed entry is held", || [0, 1, 3].iter().all(|n| c.cache(*n, CACHE).size() == 0)).await;
 }
 
 /// How often each letter of `k<i>` occurs.
