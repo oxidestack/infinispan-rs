@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use super::CacheManager;
+use super::{BlockingPool, CacheManager};
 use crate::commands::object::CacheObject;
 use crate::marshall::error::{Error, Result};
 use crate::topology::commands::ID_REPLICABLE_COMMAND;
@@ -71,6 +71,30 @@ impl ExecutorCommand {
     }
 }
 
+impl BlockingPool {
+    /// Runs `task` on a blocking thread once one of `max-threads` is free, and refuses it when the queue is full, as
+    /// `BlockingRejectedExecutionHandler` refuses a thread that may not block: the caller is what reads the cluster's
+    /// commands, which must not run them itself.
+    async fn run(
+        self,
+        task: impl FnOnce() -> std::result::Result<CacheObject, Throwable> + Send + 'static,
+    ) -> std::result::Result<CacheObject, Throwable> {
+        let Ok(admitted) = self.admitted.try_acquire_owned() else {
+            let full = exception("org.infinispan.commons.util.concurrent.CacheBackpressureFullException", None);
+            log::error!("ISPN000071: Caught exception when handling command: CacheBackpressureFullException");
+            return Err(full);
+        };
+        // never closed, so there is always a thread to wait for
+        let running = self.running.acquire_owned().await;
+        let task = tokio::task::spawn_blocking(move || {
+            // held by what runs, not by what waits for its answer
+            let _permits = (admitted, running);
+            task()
+        });
+        task.await.unwrap_or_else(|_| Err(panicked()))
+    }
+}
+
 pub(super) fn exception(class: &'static str, message: Option<String>) -> Throwable {
     Throwable::new(ExceptionKind::Generic(class.into()), message)
 }
@@ -124,16 +148,17 @@ impl CacheManager {
     }
 
     async fn invoke(self: Arc<Self>, command: ExecutorCommand) -> std::result::Result<CacheObject, Throwable> {
-        let task = match command {
+        let pool = self.blocking_pool();
+        let task: Box<dyn FnOnce() -> std::result::Result<CacheObject, Throwable> + Send> = match command {
             ExecutorCommand::ManagerFunction(object) => {
                 let function = resolve(&object, |u| self.schema.read_manager_function(u))?;
-                tokio::task::spawn_blocking(move || function.apply(&self))
+                Box::new(move || function.apply(&self))
             }
             ExecutorCommand::Runnable(object) => {
                 let runnable = resolve(&object, |u| self.schema.read_runnable(u))?;
-                tokio::task::spawn_blocking(move || runnable.run(&self).map(|()| CacheObject::Null))
+                Box::new(move || runnable.run(&self).map(|()| CacheObject::Null))
             }
         };
-        task.await.unwrap_or_else(|_| Err(panicked()))
+        pool.run(task).await
     }
 }

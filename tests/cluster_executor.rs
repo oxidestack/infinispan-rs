@@ -4,6 +4,7 @@
 //! `SingleClusterExecutorTest` is `AllClusterExecutorTest` run with one member, local or remote: each test here runs
 //! the three executors.
 
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -116,6 +117,11 @@ runnable!(FailsAFewTimes, 200004, |m| {
     }
 });
 runnable!(Panics, 200005, |_m| panic!("a panic of the application's code"));
+runnable!(Occupies, 200006, |m| {
+    shared(m).invocations.fetch_add(1, Ordering::SeqCst);
+    shared(m).pass();
+    Ok(())
+});
 function!(WhoAmI, 200011, |m| Ok(CacheObject::string(&format!("{:?}", m.address()))));
 function!(ThrowsFunction, 200012, |_m| Err(test_exception()));
 function!(BlocksFunction, 200013, |m| {
@@ -133,6 +139,7 @@ fn schema() -> Arc<Schema> {
     s.runnable::<Blocks>().unwrap();
     s.runnable::<FailsAFewTimes>().unwrap();
     s.runnable::<Panics>().unwrap();
+    s.runnable::<Occupies>().unwrap();
     s.manager_function::<WhoAmI>().unwrap();
     s.manager_function::<ThrowsFunction>().unwrap();
     s.manager_function::<BlocksFunction>().unwrap();
@@ -665,4 +672,30 @@ async fn no_member_to_submit_to_is_a_suspect_exception() {
         let e = within(none.submit_consumer(Nothing, |_, _| Ok(()))).await.unwrap_err();
         assert_eq!(e.kind, ExceptionKind::SuspectException);
     }
+}
+
+// The blocking executor of the receiving member: `max-threads` commands run, `queue-length` wait, and the next is
+// refused as a full pool refuses a thread that may not block.
+#[tokio::test]
+async fn a_command_past_the_blocking_pool_and_its_queue_is_refused() {
+    let c = Cluster::of(2);
+    c.network.managers[1].set_blocking_pool(NonZeroUsize::MIN, 1);
+    let executor = Variant::SingleRemote.executor(&c);
+    let mut submissions = tokio::task::JoinSet::new();
+    for _ in 0..3 {
+        submissions.spawn(executor.submit(Occupies));
+    }
+    let refused = within(submissions.join_next()).await.unwrap().unwrap().unwrap_err();
+    assert_eq!(thrown(&refused), "org.infinispan.commons.util.concurrent.CacheBackpressureFullException");
+    eventually(|| c.invocations() == 1).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(c.invocations(), 1, "the second waits for the only thread");
+
+    c.shared.open();
+    while let Some(outcome) = within(submissions.join_next()).await {
+        outcome.unwrap().unwrap();
+    }
+    assert_eq!(c.invocations(), 2);
+    // a finished command frees its place
+    within(executor.submit(Occupies)).await.unwrap();
 }
