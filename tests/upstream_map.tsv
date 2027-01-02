@@ -407,6 +407,7 @@ topology_wire::cache_join_info_matches_java	own	-	-
 topology_wire::cache_topology_matches_java_in_every_phase_and_round_trips	own	-	-
 topology_wire::commands_match_java_and_round_trip	own	-	-
 topology_wire::responses_match_java_and_round_trip	own	-	-
+topology_wire::the_address_of_a_located_member_matches_java	own	-	-
 unsure_response::a_clustered_get_of_a_segment_not_read_here_is_answered_unsure	own	-	-
 unsure_response::a_read_asks_again_after_an_unsure_answer	own	-	-
 version_aware_marshaller::arrays_match_java	adapted	VersionAwareMarshallerTest#testArrays	Object[] and String[] only
