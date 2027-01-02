@@ -33,7 +33,7 @@ use tokio::task::JoinHandle;
 
 use jgroups::channel::{ChannelError, JChannel, UpHandler};
 use jgroups::protocols::gms::MembershipListener;
-use jgroups::stack::BoxFuture;
+use jgroups::stack::{BoxFuture, ProtocolStack};
 use jgroups::wire::address::Address;
 use jgroups::wire::header::{HeaderValue, RequestCorrelatorHeader, REQCORR_EXC_RSP, REQCORR_REQ, REQCORR_RSP};
 use jgroups::wire::ids::PROT_ID_REQUEST_CORRELATOR;
@@ -78,6 +78,44 @@ pub struct ReceivedCommand {
     pub body: Vec<u8>,
     /// Where to send the reply; `None` when none is expected.
     pub reply_to: Option<ReplyToken>,
+}
+
+/// `TransportConfiguration`'s `site`, `rack` and `machine`: where a node is, which the members read from its
+/// address and `ClusterExecutionPolicy` selects by.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TransportTopology {
+    /// `siteId()`.
+    pub site: Option<String>,
+    /// `rackId()`.
+    pub rack: Option<String>,
+    /// `machineId()`.
+    pub machine: Option<String>,
+}
+
+/// `JGroupsTransport`'s `AddressGenerator` (`initChannel`, `generateAddress`): with any of the three set
+/// (`hasTopologyInfo`) the channel's address is an `ExtendedUUID` that carries them
+/// (`JGroupsTopologyAwareAddress.randomUUID`).
+async fn channel(stack_xml: &str, topology: &TransportTopology) -> Result<JChannel, TransportError> {
+    let entries: Vec<(&str, String)> = [("site-id", &topology.site), ("rack-id", &topology.rack), ("machine-id", &topology.machine)]
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, value.clone()?)))
+        .collect();
+    if entries.is_empty() {
+        return Ok(JChannel::new(stack_xml).await?);
+    }
+    // `ExtendedUUID.put` takes no longer value
+    if let Some((key, _)) = entries.iter().find(|(_, value)| value.len() > 255) {
+        return Err(TransportError(format!("the value of {key} is longer than 255 bytes")));
+    }
+    let generator = move |name: &str| {
+        let mut address = Address::random_extended_uuid(Some(name));
+        for (key, value) in &entries {
+            // within both of `put`'s limits
+            let _ = address.put(key, value);
+        }
+        address
+    };
+    Ok(JChannel::builder(ProtocolStack::from_xml(stack_xml).map_err(|e| TransportError(e.to_string()))?).address_generator(generator).build().await?)
 }
 
 /// An opaque capability to answer one specific correlated request — `req_id`/`corr_id` off its
@@ -194,7 +232,12 @@ impl Transport {
     /// of construction too, well before `connect`/`running = true`), so no frame the channel
     /// delivers from this point on can ever reach a plain `channel.receive()` instead.
     pub async fn new(stack_xml: &str) -> Result<Transport, TransportError> {
-        let channel = JChannel::new(stack_xml).await?;
+        Self::with_topology(stack_xml, &TransportTopology::default()).await
+    }
+
+    /// [`new`](Self::new) for a node at `topology`.
+    pub async fn with_topology(stack_xml: &str, topology: &TransportTopology) -> Result<Transport, TransportError> {
+        let channel = channel(stack_xml, topology).await?;
 
         let (inbound_tx, inbound_rx) = tokio::sync::mpsc::unbounded_channel();
         let inner = Arc::new(Inner { channel, running: AtomicBool::new(false), inbound_tx, pending: PendingRequests::new() });

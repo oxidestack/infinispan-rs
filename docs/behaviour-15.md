@@ -67,7 +67,7 @@ delaying the state response, and asserts the same. The other changes to ported c
 | a function runs as the submitter's `Subject` | there is no authorization: a command with a `Subject` is refused |
 | a function may return any marshallable object | a value of the cache: a primitive or a user object; an `Address` or another internal type is not read |
 | an answer with a type the submitter's schema lacks is not delivered, and the request times out | it reaches the consumer as the user object's bytes |
-| a `TransportConfiguration` gives a node its site, rack and machine | other members' are read from their addresses; `ClusterNode` gives its own none, so `filter_targets_by_policy` fails on it |
+| a `TransportConfiguration` gives a node its site, rack and machine | `ClusterNode::start_with_topology` takes them (`TransportTopology`); a node started without has none, and `filter_targets_by_policy` fails on it |
 | a `ReplicableManagerFunctionCommand` runs on the thread that delivered it; a `ReplicableRunnableCommand` goes to the blocking executor | both run on the runtime's blocking threads, under the blocking executor's bounds (`CacheManager::set_blocking_pool`) |
 | when the blocking executor's threads and queue are full, the delivering thread runs the command itself (`BlockingRejectedExecutionHandler`), which slows delivery down | the command is refused with `CacheBackpressureFullException`, what that handler throws to a thread that may not block: the thread that reads from jgroups runs no command and waits for none |
 | the submitter's own command takes the same executor | it runs on a blocking thread outside the bounds |
