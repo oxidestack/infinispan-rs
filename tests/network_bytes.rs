@@ -251,7 +251,7 @@ fn a_rebalance_of_an_unbalanced_hash_with_a_node_without_capacity_does_not_panic
     let cf = CapacityFactors(members.iter().cloned().zip([1.0, 1.0, 0.0, 1.0]).collect());
     let base = ReplicatedConsistentHash::new(members.clone(), Some(&cf), vec![members[2].clone()], vec![0, 0, 3, 3, 3, 3, 3, 3]);
     let balanced = Replicated.rebalance(&received(&base)).unwrap();
-    assert_eq!(balanced.as_replicated().primary_owners(), [0, 0, 1, 1, 3, 3, 3, 3]);
+    assert_eq!(balanced.as_replicated().expect("replicated").primary_owners(), [0, 0, 1, 1, 3, 3, 3, 3]);
 }
 
 // The coordinator writes the topology: its current hash may have fewer segments than its write hash.

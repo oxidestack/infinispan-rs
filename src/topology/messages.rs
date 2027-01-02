@@ -3,6 +3,7 @@
 //! `Response` wrappers (`remoting/responses/`).
 
 use super::cache_topology::CacheTopology;
+use crate::commands::stream::{SegmentResult, PublisherResponse};
 pub use super::throwable::{ExceptionKind, ID_EXCEPTIONS, TIMEOUT_EXCEPTION, Throwable};
 use super::wire::{ID_NULL, ObjectInput, ObjectOutput, Reusable, require_members};
 use crate::statetransfer::int_set::MAX_SEGMENTS;
@@ -21,6 +22,10 @@ pub const ID_UNSUCCESSFUL_RESPONSE: u8 = 6;
 pub const ID_UNSURE_RESPONSE: u8 = 29;
 /// The externalizer id of `CacheJoinInfo`.
 pub const ID_CACHE_JOIN_INFO: u8 = 49;
+/// The externalizer id of `DefaultConsistentHashFactory`.
+pub const ID_DEFAULT_CONSISTENT_HASH_FACTORY: u8 = 50;
+/// The externalizer id of `TopologyAwareSyncConsistentHashFactory`.
+pub const ID_TOPOLOGY_AWARE_SYNC_CONSISTENT_HASH_FACTORY: u8 = 54;
 /// The externalizer id of `ReplicatedConsistentHashFactory`.
 pub const ID_REPLICATED_CONSISTENT_HASH_FACTORY: u8 = 51;
 /// The externalizer id of `SyncConsistentHashFactory`.
@@ -112,6 +117,10 @@ pub enum ConsistentHashFactoryKind {
     Replicated,
     /// `SyncConsistentHashFactory`.
     Sync,
+    /// `TopologyAwareSyncConsistentHashFactory`.
+    TopologyAwareSync,
+    /// `DefaultConsistentHashFactory`.
+    Default,
 }
 
 impl ConsistentHashFactoryKind {
@@ -120,6 +129,8 @@ impl ConsistentHashFactoryKind {
             Self::SyncReplicated => ID_SYNC_REPLICATED_CONSISTENT_HASH_FACTORY,
             Self::Replicated => ID_REPLICATED_CONSISTENT_HASH_FACTORY,
             Self::Sync => ID_SYNC_CONSISTENT_HASH_FACTORY,
+            Self::TopologyAwareSync => ID_TOPOLOGY_AWARE_SYNC_CONSISTENT_HASH_FACTORY,
+            Self::Default => ID_DEFAULT_CONSISTENT_HASH_FACTORY,
         }
     }
 }
@@ -231,6 +242,10 @@ pub const ID_EXCEPTION_RESPONSE: u8 = 5;
 #[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)] // short-lived value, never stored in bulk
 pub enum ResponseValue {
+    /// A batch of a stream's iteration: `PublisherResponse` or `KeyPublisherResponse`.
+    Publisher(PublisherResponse),
+    /// A stream's reduction: `SegmentPublisherResult`.
+    Reduced(SegmentResult),
     /// A `CacheStatusResponse`.
     CacheStatus(CacheStatusResponse),
     /// A `ManagerStatusResponse`.
@@ -242,6 +257,8 @@ pub enum ResponseValue {
     /// A cache value (`null`-free): a primitive other than `Boolean`, or a user object. Cache
     /// commands answer with these (`SuccessfulResponse.create(returnValue)`).
     Object(crate::commands::object::CacheObject),
+    /// `PutMapCommand`'s answer: the previous value of each key, `null` for none, as a `HashMap`.
+    Map(Vec<(crate::commands::object::CacheObject, crate::commands::object::CacheObject)>),
     /// `ClusteredGetCommand`'s answer: an `InternalCacheValue`.
     InternalCacheValue(crate::commands::object::InternalCacheValue),
 }
@@ -376,6 +393,8 @@ impl ObjectOutput {
     fn write_response_value(&mut self, v: Option<&ResponseValue>) {
         match v {
             None => self.write_null(),
+            Some(ResponseValue::Publisher(p)) => p.write(self),
+            Some(ResponseValue::Reduced(c)) => c.write(self),
             Some(ResponseValue::CacheStatus(c)) => self.write_cache_status_response(c),
             Some(ResponseValue::ManagerStatus(m)) => self.write_manager_status_response(m),
             Some(ResponseValue::Boolean(b)) => {
@@ -383,6 +402,11 @@ impl ObjectOutput {
             }
             Some(ResponseValue::Object(o)) => self.write_cache_object(o),
             Some(ResponseValue::InternalCacheValue(v)) => self.write_internal_cache_value(v),
+            Some(ResponseValue::Map(entries)) => {
+                self.write_internal_header(super::wire::ID_MAPS);
+                self.w.write_unsigned_byte(0); // HASHMAP
+                self.write_map(entries);
+            }
             Some(ResponseValue::RebalancingStatus(rs)) => {
                 // EnumExternalizer: writeObject(e.getClass()); writeUTF(e.name())
                 self.write_internal_header(ID_INTERNAL_ENUMS);
@@ -428,6 +452,8 @@ impl ObjectInput<'_> {
             ID_SYNC_REPLICATED_CONSISTENT_HASH_FACTORY => ConsistentHashFactoryKind::SyncReplicated,
             ID_REPLICATED_CONSISTENT_HASH_FACTORY => ConsistentHashFactoryKind::Replicated,
             ID_SYNC_CONSISTENT_HASH_FACTORY => ConsistentHashFactoryKind::Sync,
+            ID_TOPOLOGY_AWARE_SYNC_CONSISTENT_HASH_FACTORY => ConsistentHashFactoryKind::TopologyAwareSync,
+            ID_DEFAULT_CONSISTENT_HASH_FACTORY => ConsistentHashFactoryKind::Default,
             other => return Err(Error::UnknownTag { what: "ConsistentHashFactory externalizer id", value: other as i64 }),
         };
         let num_segments = self.r.read_int()?;
@@ -543,6 +569,16 @@ impl ObjectInput<'_> {
             };
         }
         match peek.read_unsigned_byte()? {
+            crate::commands::stream::ID_PUBLISHER_RESPONSE => Ok(Some(ResponseValue::Publisher(PublisherResponse::read(self)?))),
+            crate::commands::stream::ID_SEGMENT_PUBLISHER_RESULT => Ok(Some(ResponseValue::Reduced(SegmentResult::read(self)?))),
+            super::wire::ID_MAPS => {
+                self.expect_internal(super::wire::ID_MAPS, "Map header")?;
+                let kind = self.r.read_unsigned_byte()?;
+                if kind != 0 {
+                    return Err(Error::UnknownTag { what: "MapExternalizer kind (expected HASHMAP)", value: kind as i64 });
+                }
+                Ok(Some(ResponseValue::Map(self.read_map()?)))
+            }
             ID_INTERNAL_ENUMS => {
                 self.expect_internal(ID_INTERNAL_ENUMS, "enum header")?;
                 self.expect_internal(ID_CLASS, "Class header")?;

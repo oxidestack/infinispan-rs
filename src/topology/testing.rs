@@ -28,6 +28,8 @@ use super::support::{BoxFuture, eager_spawn};
 use super::transport::{RemoteError, TopologyTransport};
 use super::wire::{ObjectInput, ObjectOutput};
 use crate::ch::address::Address;
+use crate::remoting::transport::TransportTopology;
+use jgroups::wire::address::Address as JAddress;
 
 /// `new CacheJoinInfo(SyncReplicatedConsistentHashFactory, 256 segments, ...)` as a REPL_SYNC cache
 /// with `numOwners` irrelevant to the replicated CH.
@@ -380,11 +382,28 @@ impl TestCluster {
 
     /// Create a node, not yet in any view with others and not started.
     pub fn add_node(&self) -> usize {
+        let (msb, lsb) = self.next_uuid();
+        self.add_node_with(Address::uuid(msb, lsb))
+    }
+
+    /// [`Self::add_node`] with an address that carries the node's site, rack and machine, as the transport makes it.
+    pub fn add_node_at(&self, place: &TransportTopology) -> usize {
+        let (most_sig_bits, least_sig_bits) = self.next_uuid();
+        let entries = [("site-id", &place.site), ("rack-id", &place.rack), ("machine-id", &place.machine)]
+            .into_iter()
+            .filter_map(|(key, value)| Some((key.as_bytes().to_vec(), value.clone()?.into_bytes())))
+            .collect();
+        self.add_node_with(Address::JGroups(JAddress::ExtendedUuid { most_sig_bits, least_sig_bits, flags: 0, entries }))
+    }
+
+    /// A distinct logical address per node.
+    fn next_uuid(&self) -> (i64, i64) {
         let mut id = self.next_id.lock().unwrap();
         *id += 1;
-        let n = *id;
-        // a distinct logical address per node
-        let address = Address::uuid(0x5000 + n * 0x111, 0x7000 + n * 0x37);
+        (0x5000 + *id * 0x111, 0x7000 + *id * 0x37)
+    }
+
+    fn add_node_with(&self, address: Address) -> usize {
         let (tx, _) = watch::channel(0);
         let net_node = Arc::new(NetNode {
             interceptor: Mutex::new(None),
@@ -484,13 +503,31 @@ impl TestCluster {
         await_initial_transfer: bool,
         state_transfer_timeout: Duration,
     ) -> Result<Arc<PhaseConfirmingHandler>, TopologyError> {
+        let join_info = repl_join_info_with_timeout(self.persistent_uuid(idx), state_transfer_timeout);
+        self.start_cache_joining(idx, cache_name, join_info, hook, await_initial_transfer, state_transfer_timeout).await
+    }
+
+    /// The `PersistentUUID` of node `idx`, which its join requests carry.
+    pub fn persistent_uuid(&self, idx: usize) -> Address {
+        self.node(idx).node.ltm.persistent_uuid()
+    }
+
+    /// As [`TestCluster::start_cache_hooked_with_timeout`], joining with `join_info` (a distributed cache's, say).
+    pub async fn start_cache_joining(
+        &self,
+        idx: usize,
+        cache_name: &str,
+        join_info: CacheJoinInfo,
+        hook: Option<Arc<dyn TransferHook>>,
+        await_initial_transfer: bool,
+        state_transfer_timeout: Duration,
+    ) -> Result<Arc<PhaseConfirmingHandler>, TopologyError> {
         let n = self.node(idx);
         let handler = PhaseConfirmingHandler::new(cache_name, &n.ltm, n.net_node.address.clone());
         if let Some(h) = hook {
             handler.set_transfer_hook(h);
         }
         n.handlers.lock().unwrap().insert(cache_name.to_string(), handler.clone());
-        let join_info = repl_join_info_with_timeout(n.node.ltm.persistent_uuid(), state_transfer_timeout);
         n.ltm.join(cache_name, join_info, handler.clone(), AllowReadWritesPartitionHandling::new() as Arc<dyn PartitionHandling>).await?;
         if await_initial_transfer && !handler.wait_for_initial_transfer(state_transfer_timeout).await {
             return Err(TopologyError(format!("TimeoutException: ISPN000658: Initial state transfer timed out for cache {cache_name} on {:?}", n.net_node.address)));

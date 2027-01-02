@@ -160,7 +160,7 @@ jobs:
       - run: cargo install cargo-deny --locked --version 0.20.2 && make deny
 
   cluster:
-    # one cluster of this port and two Infinispan 15.0.19.Final members on a REPL_SYNC cache: `make cluster`
+    # clusters of this port and two Infinispan 15.0.19.Final members, REPL_SYNC and DIST_SYNC: `make cluster`
     if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private }}
     # not a job container: the job starts the members' containers itself
     runs-on: ubuntu-24.04

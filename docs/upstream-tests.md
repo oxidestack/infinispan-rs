@@ -121,9 +121,9 @@ needs the sources: `git submodule update --init`.
 | `core/commands/GetAllCommandNodeCrashTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/commands/GetAllCommandStressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
 | `core/commands/GetAllCommandTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/commands/PutMapCommandNonTxTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/commands/PutMapCommandNonTxTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/commands/PutMapCommandStressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
-| `core/commands/PutMapCommandTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/commands/PutMapCommandTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/commands/StressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
 | `core/commands/module/TestGlobalConfiguration` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/commands/module/TestGlobalConfigurationBuilder` | out | - | shared base or helper of other classes, no test method of its own |
@@ -232,7 +232,7 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/BaseDistStoreTest` | out | - | persistence stores |
 | `core/distribution/BaseDistSyncL1Test` | out | - | L1 cache |
 | `core/distribution/BlockingInterceptor` | out | - | shared base or helper of other classes, no test method of its own |
-| `core/distribution/CacheStoppedDuringReadTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/CacheStoppedDuringReadTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/ConcurrentStartWithReplTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/ConsistentHashPerfTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
 | `core/distribution/DisabledL1Test` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
@@ -243,7 +243,7 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/DistSkipRemoteLookupTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/DistStorePreloadTest` | out | - | persistence stores |
 | `core/distribution/DistStoreTxDisjointSetTest` | out | - | persistence stores |
-| `core/distribution/DistSyncFuncTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/DistSyncFuncTest` | in | partial 12/16 | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/DistSyncL1FuncTest` | out | - | L1 cache |
 | `core/distribution/DistSyncL1PassivationFuncTest` | out | - | persistence stores |
 | `core/distribution/DistSyncL1PessimisticFuncTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
@@ -267,8 +267,8 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/MulticastInvalidationFuncTest` | out | - | L1 cache |
 | `core/distribution/MultipleNodesLeavingTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/PessimisticDistSyncTxStoreSharedTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
-| `core/distribution/PutMapReturnValueTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/distribution/RemoteGetFailureTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/PutMapReturnValueTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/RemoteGetFailureTest` | in | partial 6/7 | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/RemoteGetPerfTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
 | `core/distribution/RemoteGetTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/SingleOwnerAndAsyncMethodsTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
@@ -276,27 +276,27 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/SingleOwnerTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/TestAddress` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/distribution/TestTopologyAwareAddress` | out | - | shared base or helper of other classes, no test method of its own |
-| `core/distribution/TriangleExceptionDuringMarshallingTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/distribution/TriangleOrderManagerTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/TriangleExceptionDuringMarshallingTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/TriangleOrderManagerTest` | in | ported | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/UnicastInvalidationFuncTest` | out | - | L1 cache |
 | `core/distribution/UnknownCacheStartTest` | in | not yet | cache manager and cache configuration |
 | `core/distribution/ZeroCapacityAdministrationTest` | out | - | cluster-wide cache administration at run time |
-| `core/distribution/ZeroCapacityNodeTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/ZeroCapacityNodeTest` | in | partial 3/7 | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/AffinityPartitionerTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/BaseCHPersistenceTest` | out | - | persistent global state (a state directory kept across restarts) |
-| `core/distribution/ch/CapacityFactorsFunctionalTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/ch/CapacityFactorsFunctionalTest` | in | adapted | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/DefaultConsistentHashPersistenceTest` | out | - | persistent global state (a state directory kept across restarts) |
 | `core/distribution/ch/ReplicatedConsistentHashFactoryTest` | in | ported | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/ReplicatedConsistentHashPersistenceTest` | out | - | persistent global state (a state directory kept across restarts) |
-| `core/distribution/ch/SyncConsistentHashFactoryKeyDistributionTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/ch/SyncConsistentHashFactoryKeyDistributionTest` | in | adapted | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/SyncConsistentHashPersistenceTest` | out | - | persistent global state (a state directory kept across restarts) |
 | `core/distribution/ch/TopologyAwareSyncConsistentHashFactoryKeyDistributionTest` | in | no test methods | consistent hashing, partitioning, key groups and topology awareness |
-| `core/distribution/ch/impl/DefaultConsistentHashFactoryTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
-| `core/distribution/ch/impl/SyncConsistentHashFactoryTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/ch/impl/DefaultConsistentHashFactoryTest` | in | ported | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/ch/impl/SyncConsistentHashFactoryTest` | in | ported | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/groups/BaseUtilGroupTest` | in | no test methods | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/groups/GetGroupKeysTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/groups/GroupedKey` | out | - | shared base or helper of other classes, no test method of its own |
-| `core/distribution/groups/GroupsChFunctionalTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/groups/GroupsChFunctionalTest` | in | partial 2/3 | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/groups/KXGrouper` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/distribution/groups/TransactionalGetGroupKeysTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/distribution/groups/WriteSkewGetGroupKeysTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
@@ -305,14 +305,14 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/rehash/ConcurrentNonOverlappingLeaveTest` | in | no test methods | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/ConcurrentOverlappingLeaveTest` | in | no test methods | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/ConsistencyStressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
-| `core/distribution/rehash/DataLossOnJoinOneOwnerTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/DataLossOnJoinOneOwnerTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/DistributionRehashSCI` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/distribution/rehash/L1StateTransferRemovesValueTest` | out | - | L1 cache |
-| `core/distribution/rehash/NonTxBackupOwnerBecomingPrimaryOwnerTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/distribution/rehash/NonTxJoinerBecomingBackupOwnerTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/distribution/rehash/NonTxOriginatorBecomingPrimaryOwnerTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/distribution/rehash/NonTxPrimaryOwnerBecomingNonOwnerTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/distribution/rehash/NonTxPrimaryOwnerLeavingTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/NonTxBackupOwnerBecomingPrimaryOwnerTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/NonTxJoinerBecomingBackupOwnerTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/NonTxOriginatorBecomingPrimaryOwnerTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/NonTxPrimaryOwnerBecomingNonOwnerTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/NonTxPrimaryOwnerLeavingTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/NonTxPutIfAbsentDuringJoinStressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
 | `core/distribution/rehash/NonTxPutIfAbsentDuringLeaveStressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
 | `core/distribution/rehash/NonTxStateTransferOverwritingValue2Test` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
@@ -320,32 +320,32 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/rehash/OptimisticPrimaryOwnerCrashDuringPrepareTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/distribution/rehash/PessimisticStateTransferLocksTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/distribution/rehash/RehashAfterJoinWithPreloadTest` | out | - | persistence stores |
-| `core/distribution/rehash/RehashAfterPartitionMergeTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/distribution/rehash/RehashCompletedOnJoinTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/RehashAfterPartitionMergeTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/RehashCompletedOnJoinTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/RehashLeaveTestBase` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/distribution/rehash/RehashStressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
-| `core/distribution/rehash/RehashTestBase` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/RehashTestBase` | in | partial 1/2 | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/RehashWithL1Test` | out | - | L1 cache |
 | `core/distribution/rehash/RehashWithSharedStoreTest` | out | - | persistence stores |
 | `core/distribution/rehash/SharedStoreInvalidationDuringRehashTest` | out | - | persistence stores |
 | `core/distribution/rehash/SingleJoinTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/SingleLeaveTest` | in | no test methods | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/distribution/rehash/StateResponseOrderingTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/StateResponseOrderingTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/StateTransferOverwriteTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
-| `core/distribution/rehash/StateTransferOverwritingValueTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/StateTransferOverwritingValueTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/TxL1StateTransferOverwriteTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/distribution/rehash/TxNonL1StateTransferOverwriteTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
-| `core/distribution/rehash/WorkDuringJoinTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/distribution/rehash/WriteOperationDuringLeaverTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/WorkDuringJoinTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/WriteOperationDuringLeaverTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/XAResourceAdapter` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
-| `core/distribution/topologyaware/TopologyAwareChFunctionalTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
-| `core/distribution/topologyaware/TopologyAwareConsistentHashFactoryTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/topologyaware/TopologyAwareChFunctionalTest` | in | adapted | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/topologyaware/TopologyAwareConsistentHashFactoryTest` | in | adapted | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/topologyaware/TopologyAwareDistAsyncFuncTest` | out | - | asynchronous cache modes (REPL_ASYNC, DIST_ASYNC) |
 | `core/distribution/topologyaware/TopologyAwareDistSyncUnsafeFuncTest` | in | no test methods | consistent hashing, partitioning, key groups and topology awareness |
-| `core/distribution/topologyaware/TopologyAwareStateTransferTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/topologyaware/TopologyAwareStateTransferTest` | in | adapted | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/topologyaware/TopologyAwareSyncConsistentHashFactoryTest` | in | no test methods | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/topologyaware/TopologyInfoBroadcastNoRehashTest` | in | no test methods | consistent hashing, partitioning, key groups and topology awareness |
-| `core/distribution/topologyaware/TopologyInfoBroadcastTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/topologyaware/TopologyInfoBroadcastTest` | in | adapted | consistent hashing, partitioning, key groups and topology awareness |
 | `core/encoding/impl/StorageConfigurationManagerTest` | in | not yet | cache manager and cache configuration |
 | `core/eviction/impl/DeadlockClusteredCachesTest` | in | not yet | expiration, eviction and the data container |
 | `core/eviction/impl/EvictionDuringBatchTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
@@ -832,14 +832,14 @@ needs the sources: `git submodule update --init`.
 | `core/statetransfer/JoinInNewThreadTest` | in | not yet | state transfer |
 | `core/statetransfer/LeaveDuringStateTransferTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/statetransfer/ManyTxsDuringStateTransferTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
-| `core/statetransfer/MergeDuringReplaceTest` | in | not yet | state transfer |
+| `core/statetransfer/MergeDuringReplaceTest` | in | adapted | state transfer |
 | `core/statetransfer/NonTxStateTransferInvalidationTest` | out | - | invalidation and scattered modes |
 | `core/statetransfer/OperationsDuringStateTransferTest` | in | adapted | state transfer |
 | `core/statetransfer/OrphanTransactionsCleanupTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/statetransfer/OutboundTransferTaskTest` | in | not yet | state transfer |
 | `core/statetransfer/PerCacheRebalancePolicyJmxTest` | out | - | JMX only |
 | `core/statetransfer/PrepareTimeoutTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
-| `core/statetransfer/PutAllDuringJoinTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/statetransfer/PutAllDuringJoinTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/statetransfer/ReadAfterLosingOwnershipTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/statetransfer/ReadAfterLostDataTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/statetransfer/RebalancePolicyJmxTest` | out | - | JMX only |
@@ -857,7 +857,7 @@ needs the sources: `git submodule update --init`.
 | `core/statetransfer/StateTransferDistSharedCacheLoaderFunctionalTest` | out | - | persistence stores |
 | `core/statetransfer/StateTransferExpiredStoreTest` | out | - | persistence stores |
 | `core/statetransfer/StateTransferFunctionalTest` | in | adapted | state transfer |
-| `core/statetransfer/StateTransferLargeObjectTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/statetransfer/StateTransferLargeObjectTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/statetransfer/StateTransferPessimisticTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/statetransfer/StateTransferRestart2Test` | in | not yet | state transfer |
 | `core/statetransfer/StateTransferRestartTest` | in | not yet | state transfer |
@@ -874,12 +874,12 @@ needs the sources: `git submodule update --init`.
 | `core/stats/ClusteredStatsTest` | in | not yet | health and statistics |
 | `core/stats/SingleStatsTest` | in | not yet | health and statistics |
 | `core/stats/StatsMinNodeTest` | in | not yet | health and statistics |
-| `core/stream/BaseClusteredStreamIteratorTest` | in | not yet | distributed and local streams (publisher commands) |
+| `core/stream/BaseClusteredStreamIteratorTest` | in | adapted | distributed and local streams (publisher commands) |
 | `core/stream/BaseSetupStreamIteratorTest` | in | no test methods | distributed and local streams (publisher commands) |
 | `core/stream/BaseStreamIteratorEvictionTest` | in | not yet | distributed and local streams (publisher commands) |
-| `core/stream/BaseStreamIteratorTest` | in | not yet | distributed and local streams (publisher commands) |
+| `core/stream/BaseStreamIteratorTest` | in | partial 2/12 | distributed and local streams (publisher commands) |
 | `core/stream/BaseStreamIteratorWithLoaderTest` | out | - | persistence stores |
-| `core/stream/BaseStreamTest` | in | not yet | distributed and local streams (publisher commands) |
+| `core/stream/BaseStreamTest` | in | partial 5/123 | distributed and local streams (publisher commands) |
 | `core/stream/DenyReadWritesStreamTest` | out | - | partition handling and conflict resolution: only the default availability on merge is ported |
 | `core/stream/DistributedIteratorEvictionTest` | in | no test methods | distributed and local streams (publisher commands) |
 | `core/stream/DistributedNonRehashStreamTest` | in | no test methods | distributed and local streams (publisher commands) |
@@ -890,7 +890,7 @@ needs the sources: `git submodule update --init`.
 | `core/stream/DistributedStreamIteratorExceptionTest` | in | not yet | distributed and local streams (publisher commands) |
 | `core/stream/DistributedStreamIteratorReadCommittedTxTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/stream/DistributedStreamIteratorRepeatableReadTxTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
-| `core/stream/DistributedStreamIteratorTest` | in | not yet | distributed and local streams (publisher commands) |
+| `core/stream/DistributedStreamIteratorTest` | in | partial 4/11 | distributed and local streams (publisher commands) |
 | `core/stream/DistributedStreamIteratorWithLoaderTest` | out | - | persistence stores |
 | `core/stream/DistributedStreamIteratorWithPassivationTest` | out | - | persistence stores |
 | `core/stream/DistributedStreamIteratorWithStoreAsBinaryTest` | out | - | transcoding between media types and binary storage: the port stores objects as they are |
@@ -1493,6 +1493,28 @@ needs the sources: `git submodule update --init`.
 | `GeneratedMarshallerTest#testMapOfMapOfUUIDToJson` | JSON transcoding |
 | `GeneratedMarshallerTest#testMapOfMapToJson` | JSON transcoding |
 
+## Stream methods not ported yet
+
+Still owed; each is here with what stands in its way.
+
+| Reason | Class | Methods |
+|---|---|---|
+| primitive streams (`mapToInt`, `mapToLong`, `mapToDouble`): the port sends no operation on them, and refuses one a Java node sends | `BaseStreamTest` | `testObjCollectorIntAverager`, `testObjCollectorIntStatistics`, `testIntAllMatch`, `testIntAnyMatch`, `testIntAverage`, `testIntCollect`, `testIntCount`, `testIntFindAny`, `testIntFindFirst`, `testIntForEach`, `testIntFlatMapForEach`, `testIntForEachOrdered`, `testIntForEachCacheInjected`, `testIntForEachBiConsumer`, `testIntFlatMapObjConsumerForEach`, `testIntIterator`, `testIntSortedIterator`, `testIntFlatMapIterator`, `testIntNoneMatch`, `testIntReduce1`, `testIntReduce2`, `testIntSummaryStatistics`, `testIntToArray`, `testIntSum`, `testIntMax`, `testIntMin`, `testIntSortedSkip`, `testIntSortedLimit`, `testLongAllMatch`, `testLongAnyMatch`, `testLongAverage`, `testLongCollect`, `testLongCount`, `testLongFindAny`, `testLongFindFirst`, `testLongForEach`, `testLongFlatMapForEach`, `testLongForEachOrdered`, `testLongForEachCacheInjected`, `testLongForEachBiConsumer`, `testLongFlatMapObjConsumerForEach`, `testLongIterator`, `testLongSortedIterator`, `testLongFlatMapIterator`, `testLongNoneMatch`, `testLongReduce1`, `testLongReduce2`, `testLongSummaryStatistics`, `testLongToArray`, `testLongSum`, `testLongMax`, `testLongMin`, `testLongSortedSkip`, `testLongSortedLimit`, `testDoubleAllMatch`, `testDoubleAnyMatch`, `testDoubleAverage`, `testDoubleCollect`, `testDoubleCount`, `testDoubleFindAny`, `testDoubleFindFirst`, `testDoubleForEach`, `testDoubleFlatMapForEach`, `testDoubleForEachOrdered`, `testDoubleForEachCacheInjected`, `testDoubleForEachBiConsumer`, `testDoubleFlatMapObjConsumerForEach`, `testDoubleIterator`, `testDoubleSortedIterator`, `testDoubleFlatMapIterator`, `testDoubleNoneMatch`, `testDoubleReduce1`, `testDoubleReduce2`, `testDoubleSummaryStatistics`, `testDoubleToArray`, `testDoubleSum`, `testDoubleMax`, `testDoubleMin`, `testDoubleSortedSkip`, `testDoubleSortedLimit` |
+| a function given the cache by `CacheAware`: the port has only the `forEach` that takes the cache | `BaseStreamTest` | `testObjForEachCacheInjected`, `testObjKeySetForEachCacheInjected`, `testObjValuesForEachCacheInjected` |
+| `sorted`, `skip`, `limit` and ordered `forEach` run on the originator over an iterator; not ported | `BaseStreamTest` | `testObjSortedList`, `testObjSortedCollector`, `testObjForEachOrdered`, `testObjSortedIterator`, `testObjSortedSkipIterator`, `testObjSortedLimitIterator`, `testObjPointlessSortMap` |
+| `keySet`/`values` streams and `filterKeys`/`filterKeySegments`: the port has the entry stream only | `BaseStreamIteratorTest` | `testKeySetRemove`, `testKeySetStreamRemove`, `testValuesRemove`, `testValuesStreamRemove` |
+| `keySet`/`values` streams and `filterKeys`/`filterKeySegments`: the port has the entry stream only | `BaseStreamTest` | `testObjKeySetMax`, `testKeySetIterator`, `testKeySetMapIterator`, `testKeySetFlatMapIterator`, `testObjValuesMax`, `testObjValuesIterator`, `testValuesMapIterator`, `testValuesFlatMapIterator`, `testKeySegmentFilter`, `testKeyFilter` |
+| terminal operation not ported: `count`, `iterator`, `forEach` with the cache and the counting `collect` are | `BaseStreamTest` | `testObjAllMatch`, `testObjAnyMatch`, `testObjFindAny`, `testObjFindFirst`, `testObjMax`, `testObjMin`, `testObjNoneMatch`, `testObjReduce1`, `testObjReduce2`, `testObjReduce2WithMap`, `testObjReduce3`, `testObjToArray1`, `testObjToArray2`, `testObjMaxEmpty` |
+| a `collect` other than the counting one | `BaseStreamTest` | `testObjCollect` |
+| `forEach` with a plain consumer, which runs on the owner with no cache, and over `flatMap`: not ported | `BaseStreamTest` | `testObjForEach`, `testObjFlatMapForEach` |
+| the iteration of a `flatMap`: not ported, `count` and `collect` over one are | `BaseStreamTest` | `testObjFlatMapIterator` |
+| removal through the `keySet`, `values` and `entrySet` views and their iterators: not ported | `BaseStreamIteratorTest` | `testEntrySetRemove`, `testEntrySetStreamRemove` |
+| `KeyValueFilterConverter`, the older iteration API: not ported | `BaseStreamIteratorTest` | `testFilterAndConverterCombined` |
+| no test yet: an iteration gives the entry with its metadata | `BaseStreamIteratorTest` | `simpleTestIteratorWithMetadata` |
+| no test yet: it holds the transfer or watches the remote calls, which needs a hook the in-memory cluster lacks for streams | `DistributedStreamIteratorTest` | `testIterationDuringInitialTransfer`, `testIteratorClosedWhenPartiallyIteratedLocal`, `testStayLocalIfAllSegmentsPresentLocallyWithReHash`, `testStayLocalIfAllSegmentsPresentLocallyWithoutRehash` |
+| no test yet: a member lost while it reduces is asked again as for `count` | `DistributedStreamRehashTest` | `testNodeFailureDuringProcessingForCollect` |
+| no test yet: expired entries are left out of a stream | `BaseStreamIteratorEvictionTest` | `testExpiredEntryNotReturned` |
+
 ## Types not modelled, out of scope
 
 Wire types of 15.0.19 that the port does not read or write, and does not owe: a Keycloak 26.5.3 cluster never puts
@@ -1506,4 +1528,5 @@ them on the wire between its nodes. Keycloak's clustered caches are `DIST_SYNC` 
 | `InvalidateL1Command` | L1 is not configured |
 | `GetKeyValueCommand` | runs on the node that reads; a remote read is a `ClusteredGetCommand` |
 | `Flag` and `EnumSet` objects | a command carries its flags as a long bit set |
+| `java.util.UUID` objects as keys or values (`UuidExternalizer`) | no clustered cache of Keycloak has them: its keys are strings and its own messages |
 | Java arrays other than `byte[]` inside a Java serialization stream | Keycloak does not use Java serialization for keys or values |

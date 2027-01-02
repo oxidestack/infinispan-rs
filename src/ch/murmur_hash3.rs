@@ -80,11 +80,7 @@ fn fmix(mut k: u64) -> u64 {
 }
 
 fn getblock(key: &[u8], i: usize) -> u64 {
-    let mut v = 0u64;
-    for j in 0..8 {
-        v |= (key[i + j] as u64) << (8 * j);
-    }
-    v
+    u64::from_le_bytes(key[i..i + 8].try_into().expect("eight bytes"))
 }
 
 /// Sign-extended `(long) key[i] << shift`.
@@ -284,10 +280,11 @@ pub fn hash_string(units: &[u16]) -> i32 {
     (murmur_hash3_x64_64_string(units, SEED) >> 32) as i32
 }
 
-/// Convenience over a Rust `&str` (UTF-16 view, so lone-surrogate behaviour cannot occur).
+/// `MurmurHash3.hash` of a `String` given as a `&str`, without allocating: its UTF-8 bytes are what
+/// `hashString` encodes from the UTF-16 units (no lone surrogate can occur), and the string and byte
+/// paths mix them alike.
 pub fn hash_str(s: &str) -> i32 {
-    let units: Vec<u16> = s.encode_utf16().collect();
-    hash_string(&units)
+    hash_bytes(s.as_bytes())
 }
 
 /// The shapes `MurmurHash3.hash(Object)` (`:285-301`) distinguishes.

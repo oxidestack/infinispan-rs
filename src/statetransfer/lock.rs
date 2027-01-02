@@ -6,10 +6,11 @@
 //!   write can be committed under the new topology before the commit manager watches for it.
 //! * [`StateTransferLock`] keeps the installed topology id and lets a request that was sent under a
 //!   newer topology wait until this node installed it (`topologyFuture`,
-//!   `StateTransferLockImpl.java:117-135`). The shared/exclusive topology lock itself is not needed:
-//!   installing the topology here is one atomic replacement of an `Arc`.
+//!   `StateTransferLockImpl.java:117-135`). Its shared topology lock is held by a commit from its look at the owners
+//!   until the entry is in the container, its exclusive one while a topology is installed: a segment's entries are
+//!   removed after the topology that takes the segment away, so no commit can follow the removal.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -42,11 +43,12 @@ impl DistributionManager {
 /// `StateTransferLock`: lets commands wait until the node has installed the topology they were sent in.
 pub struct StateTransferLock {
     topology_id: watch::Sender<i32>,
+    ownership: RwLock<()>,
 }
 
 impl Default for StateTransferLock {
     fn default() -> Self {
-        Self { topology_id: watch::channel(-1).0 }
+        Self { topology_id: watch::channel(-1).0, ownership: RwLock::new(()) }
     }
 }
 
@@ -54,6 +56,16 @@ impl StateTransferLock {
     /// A lock with no topology installed.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// `acquireSharedTopologyLock`: the topology does not change while the guard lives.
+    pub fn shared_topology_lock(&self) -> RwLockReadGuard<'_, ()> {
+        self.ownership.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `acquireExclusiveTopologyLock`: no entry is being committed while the guard lives.
+    pub fn exclusive_topology_lock(&self) -> RwLockWriteGuard<'_, ()> {
+        self.ownership.write().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The id of the installed topology; `-1` before the first.

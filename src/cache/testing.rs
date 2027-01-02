@@ -22,6 +22,7 @@ use crate::topology::messages::Response;
 use crate::topology::support::BoxFuture;
 use crate::topology::testing::TestCluster;
 use crate::topology::transport::RemoteError;
+use crate::remoting::transport::TransportTopology;
 use crate::topology::wire::ObjectInput;
 
 /// What a test does with a request in flight (`Mocks`/`ControlledRpcManager` in upstream tests).
@@ -64,10 +65,11 @@ fn deliver(
     to: Address,
     request: Vec<u8>,
     timeout: Duration,
+    sent: bool,
 ) -> BoxFuture<'static, Result<Option<Response>, RemoteError>> {
     Box::pin(async move {
         // the whole round trip (interceptors included) is bounded by the request timeout
-        tokio::time::timeout(timeout, deliver_inner(net, cache, from, to, request, timeout)).await.unwrap_or(Err(RemoteError::Timeout))
+        tokio::time::timeout(timeout, deliver_inner(net, cache, from, to, request, timeout, sent)).await.unwrap_or(Err(RemoteError::Timeout))
     })
 }
 
@@ -78,15 +80,29 @@ fn deliver_inner(
     to: Address,
     request: Vec<u8>,
     timeout: Duration,
+    sent: bool,
 ) -> BoxFuture<'static, Result<Option<Response>, RemoteError>> {
     Box::pin(async move {
-        if !net.cluster.reachable(&from, &to) {
+        // a one-way message that left its sender (`sent`) arrives if the target still lives
+        if !net.cluster.reachable(if sent { &to } else { &from }, &to) {
             return Err(RemoteError::Suspect(format!("{to:?} is not reachable")));
         }
         let command = CacheRpcCommand::from_bytes(&request).map_err(|e| RemoteError::Other(e.to_string()))?;
         let interceptor = net.interceptor.lock().unwrap().clone();
         if let Some(i) = &interceptor {
-            match i.intercept(&from, &to, &command).await {
+            let mut held = i.intercept(&from, &to, &command);
+            let intercepted = loop {
+                tokio::select! {
+                    intercepted = &mut held => break intercepted,
+                    // as below: the sender does not wait for a member that left, wherever its request is
+                    _ = tokio::time::sleep(Duration::from_millis(5)), if !sent => {
+                        if !net.cluster.reachable(&from, &to) {
+                            return Err(RemoteError::Suspect(format!("{to:?} left the view")));
+                        }
+                    }
+                }
+            };
+            match intercepted {
                 Intercepted::Deliver => {}
                 Intercepted::Fail(e) => return Err(e),
                 Intercepted::Answer(a) => return Ok(a),
@@ -120,6 +136,10 @@ fn deliver_inner(
         };
         if let Some(i) = &interceptor {
             i.after(&from, &to, &command).await;
+            // a member the hook killed never gets its answer back either
+            if !net.cluster.reachable(&from, &to) {
+                return Err(RemoteError::Suspect(format!("{to:?} left the view")));
+            }
         }
         match answer {
             None => Ok(None),
@@ -142,7 +162,19 @@ impl CacheTransport for MemTransport {
     }
 
     fn invoke(&self, target: &Address, request: Vec<u8>, timeout: Duration) -> BoxFuture<'static, Result<Option<Response>, RemoteError>> {
-        deliver(self.net.clone(), self.cache.clone(), self.me.clone(), target.clone(), request, timeout)
+        deliver(self.net.clone(), self.cache.clone(), self.me.clone(), target.clone(), request, timeout, false)
+    }
+
+    fn send(&self, target: &Address, request: Vec<u8>) {
+        // whether it leaves is decided now: a member that dies later cannot take it back, and what it sends after
+        // this (a response) never arrives without it, as with JGroups' order per sender
+        if !self.net.cluster.reachable(&self.me, target) {
+            return;
+        }
+        let delivery = deliver(self.net.clone(), self.cache.clone(), self.me.clone(), target.clone(), request, Duration::from_secs(30), true);
+        tokio::spawn(async move {
+            let _ = delivery.await;
+        });
     }
 
     fn invoke_on_all(&self, request: Vec<u8>, timeout: Duration) -> BoxFuture<'static, Vec<(Address, Result<Option<Response>, RemoteError>)>> {
@@ -153,7 +185,7 @@ impl CacheTransport for MemTransport {
             let handles: Vec<_> = targets
                 .into_iter()
                 .map(|t| {
-                    let fut = deliver(net.clone(), cache.clone(), me.clone(), t.clone(), request.clone(), timeout);
+                    let fut = deliver(net.clone(), cache.clone(), me.clone(), t.clone(), request.clone(), timeout, false);
                     (t, tokio::spawn(fut))
                 })
                 .collect();
@@ -207,21 +239,35 @@ impl ReplCluster {
     /// [`Self::start`], each cache's configuration passed through `configure`.
     pub async fn start_with(n: usize, cache_names: &[&str], configure: impl Fn(CacheConfig) -> CacheConfig) -> Self {
         let c = Self::new();
-        for i in 0..n {
+        for _ in 0..n {
             let idx = c.nodes.add_node();
-            let members: Vec<usize> = (0..=idx).collect();
-            c.nodes.install_view(&members, false);
-            c.nodes.start_node(idx).await;
-            for name in cache_names {
-                c.start_cache_with(idx, name, configure(CacheConfig::new(name))).await.expect("cache starts");
-            }
-            for name in cache_names {
-                c.nodes.wait_for_no_rebalance(&members, name, Duration::from_secs(20)).await.expect("topology settles");
-            }
-            let _ = i;
+            c.start_member(idx, cache_names, &configure).await;
         }
         c.wait_for_engines(Duration::from_secs(20)).await;
         c
+    }
+
+    /// [`Self::start_with`], a node for each of `places`, whose address carries its site, rack and machine.
+    pub async fn start_at(places: &[TransportTopology], cache_names: &[&str], configure: impl Fn(CacheConfig) -> CacheConfig) -> Self {
+        let c = Self::new();
+        for place in places {
+            let idx = c.nodes.add_node_at(place);
+            c.start_member(idx, cache_names, &configure).await;
+        }
+        c.wait_for_engines(Duration::from_secs(20)).await;
+        c
+    }
+
+    async fn start_member(&self, idx: usize, cache_names: &[&str], configure: impl Fn(CacheConfig) -> CacheConfig) {
+        let members: Vec<usize> = (0..=idx).collect();
+        self.nodes.install_view(&members, false);
+        self.nodes.start_node(idx).await;
+        for name in cache_names {
+            self.start_cache_with(idx, name, configure(CacheConfig::new(name))).await.expect("cache starts");
+        }
+        for name in cache_names {
+            self.nodes.wait_for_no_rebalance(&members, name, Duration::from_secs(20)).await.expect("topology settles");
+        }
     }
 
     /// Wait until every running engine commands under the topology its node's `LocalTopologyManager` reports
@@ -265,6 +311,8 @@ impl ReplCluster {
         // before `StateTransferManager.start` sends the join request: the joiner must be able to receive
         // state while its `getCache` is still waiting for the initial transfer.
         check_cache_name(&cfg.name).map_err(|e| TopologyError(e.to_string()))?;
+        cfg.check().map_err(TopologyError)?;
+        let join = cfg.clone();
         let transport = Arc::new(MemTransport { net: self.net.clone(), idx, me: self.nodes.address(idx), cache: name.to_string() });
         let distribution = DistributionManager::new();
         let dist = distribution.clone();
@@ -280,7 +328,7 @@ impl ReplCluster {
         engine.set_state_transfer(manager.clone());
         self.net.engines.lock().unwrap().insert((name.to_string(), self.nodes.address(idx)), engine.clone());
         let hook: Arc<dyn TransferHook> = Arc::new(ManagerHook(manager));
-        if let Err(e) = self.nodes.start_cache_hooked_with_timeout(idx, name, Some(hook), await_initial, st_timeout).await {
+        if let Err(e) = self.nodes.start_cache_joining(idx, name, join.join_info(&self.nodes.address(idx), self.nodes.persistent_uuid(idx)), Some(hook), await_initial, st_timeout).await {
             self.net.engines.lock().unwrap().remove(&(name.to_string(), self.nodes.address(idx)));
             return Err(e);
         }
