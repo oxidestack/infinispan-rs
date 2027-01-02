@@ -522,7 +522,8 @@ impl CacheEngine {
     // ------------------------------------------------------------------ originator
 
     /// Run a write command issued on this node and return its outcome. With `FAIL_SILENTLY` a write that
-    /// fails returns nothing instead of the error (`InvocationContextInterceptor.rethrowException`).
+    /// fails returns nothing instead of the error (`InvocationContextInterceptor.rethrowException`). A cache that is
+    /// not running refuses the write aloud all the same, as `visitCommand` does before it looks at the flags.
     pub async fn execute(self: &Arc<Self>, mut cmd: WriteCommand) -> Result<Outcome, CacheError> {
         if let WriteCommand::PutMap(map) = cmd {
             self.execute_put_map(map).await?;
@@ -530,8 +531,8 @@ impl CacheEngine {
         }
         self.stamp_version(&mut cmd);
         let deadline = tokio::time::Instant::now() + self.cfg.remote_timeout;
+        let mut topology = self.current_topology()?;
         loop {
-            let topology = self.current_topology()?;
             cmd.set_topology_id(topology.topology_id);
             if let Some(h) = self.execute_hook() {
                 h.before_write(&self.address(), &cmd).await;
@@ -546,7 +547,10 @@ impl CacheEngine {
                 self.clear_on_originator(&cmd).await
             } else {
                 let segment = cmd.segment().expect("data write has a segment");
-                let dist = self.distribution(&topology, segment)?;
+                let dist = match self.distribution(&topology, segment) {
+                    Ok(dist) => dist,
+                    Err(e) => return Self::failed(&cmd, e),
+                };
                 if dist.primary == self.address() {
                     self.apply_on_primary(cmd.clone(), true, &dist).await
                 } else if self.is_distributed() {
@@ -561,9 +565,10 @@ impl CacheEngine {
                     // next topology, the COMMAND_RETRY flag and the retry matcher (`:323-336`)
                     cmd.set_value_matcher(cmd.value_matcher().for_retry());
                     cmd.set_flags(cmd.flags() | flags::COMMAND_RETRY);
-                    if let Err(e) = self.await_retry_topology(topology.topology_id, deadline).await {
-                        return Self::failed(&cmd, e);
-                    }
+                    topology = match self.await_retry_topology(topology.topology_id, deadline).await.and_then(|()| self.current_topology()) {
+                        Ok(t) => t,
+                        Err(e) => return Self::failed(&cmd, e),
+                    };
                 }
                 Err(Attempt::Fail(e)) => return Self::failed(&cmd, e),
                 Ok(o) => return Ok(o),

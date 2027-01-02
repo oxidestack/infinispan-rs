@@ -49,11 +49,8 @@ impl CacheEngine {
     /// under `IGNORE_RETURN_VALUES`.
     pub(crate) async fn execute_put_map(self: &Arc<Self>, mut map: PutMap) -> Result<Entries, CacheError> {
         let deadline = tokio::time::Instant::now() + self.cfg.remote_timeout;
+        let mut topology = self.current_topology()?;
         let error = loop {
-            let topology = match self.current_topology() {
-                Ok(t) => t,
-                Err(e) => break e,
-            };
             map.topology_id = topology.topology_id;
             if let Some(h) = self.execute_hook() {
                 h.before_write(&self.address(), &WriteCommand::PutMap(map.clone())).await;
@@ -64,9 +61,10 @@ impl CacheEngine {
                 Err(Attempt::Fail(e)) => break e,
                 Err(Attempt::Retry) => {
                     map.flags |= flags::COMMAND_RETRY;
-                    if let Err(e) = self.await_retry_topology(topology.topology_id, deadline).await {
-                        break e;
-                    }
+                    topology = match self.await_retry_topology(topology.topology_id, deadline).await.and_then(|()| self.current_topology()) {
+                        Ok(t) => t,
+                        Err(e) => break e,
+                    };
                 }
             }
         };
