@@ -19,6 +19,8 @@ its section below.
   A removal retried after a topology change now reaches every owner, [unlike in Java](docs/divergences.md).
 - A write with `FAIL_SILENTLY` that failed returned the error; it now returns nothing, as in Java.
 - A view member that is an `IpAddress` panicked the node that hashed it; it now hashes as in Java.
+- A joiner's capacity factor that is not finite, or factors whose sum is not, left the segment placement running for
+  ever, as in Java; it is now an error.
 
 ## [0.1.0] - 2026-11-19
 

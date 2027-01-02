@@ -3,9 +3,14 @@
 
 mod common;
 
+use std::sync::mpsc;
+use std::time::Duration;
+
 use common::unhex;
-use infinispan::ch::address::Address;
+use infinispan::ch::address::{Address, CapacityFactors};
 use infinispan::topology::messages::ConsistentHashFactoryKind::{SyncReplicated};
+use infinispan::topology::messages::{CacheJoinInfo, CacheMode};
+use infinispan::topology::wire::{ObjectInput, ObjectOutput};
 use jgroups::wire::address::try_read_address;
 use jgroups::wire::stream::WireReader;
 
@@ -44,4 +49,37 @@ fn ip_address_members_of_a_view_own_segments_as_in_java() {
         .map(|s| if ch.locate_owners_for_segment(s)[0] == members[0] { '0' } else { '1' })
         .collect();
     assert_eq!(primaries, "1111000000001111");
+}
+
+/// `capacity_factor` as the coordinator reads it off a joiner's `CacheJoinInfo`.
+fn joined_with(capacity_factor: f32) -> f32 {
+    let info = CacheJoinInfo {
+        consistent_hash_factory: SyncReplicated,
+        num_segments: 16,
+        num_owners: 2,
+        timeout: 1000,
+        cache_mode: CacheMode::ReplSync,
+        capacity_factor,
+        persistent_uuid: None,
+        persistent_state_checksum: None,
+    };
+    let mut o = ObjectOutput::new();
+    o.write_cache_join_info(Some(&info));
+    ObjectInput::new(&o.into_bytes()).read_cache_join_info().unwrap().unwrap().capacity_factor
+}
+
+// Java 14.0.35.Final never ends its placement for [inf, inf], [MAX, MAX] and [1, NaN] (no answer in 10 s), and
+// refuses [1, inf].
+#[test]
+fn a_capacity_factor_without_a_finite_share_is_an_error() {
+    for factors in [[f32::INFINITY, f32::INFINITY], [f32::MAX, f32::MAX], [1.0, f32::INFINITY], [1.0, f32::NAN]] {
+        let (done, answer) = mpsc::channel();
+        // on its own thread: the placement of segments must end, not only answer
+        std::thread::spawn(move || {
+            let members = vec![Address::uuid(1, 1), Address::uuid(2, 2)];
+            let cf = CapacityFactors(members.iter().cloned().zip(factors.map(joined_with)).collect());
+            let _ = done.send(SyncReplicated.create(2, 16, &members, Some(&cf)).is_err());
+        });
+        assert_eq!(answer.recv_timeout(Duration::from_secs(10)), Ok(true), "{factors:?}");
+    }
 }
