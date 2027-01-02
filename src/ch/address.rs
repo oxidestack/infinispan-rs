@@ -3,6 +3,7 @@
 
 use super::java_util::{HashMapInit, hash_map_iteration_order};
 use jgroups::wire::address::Address as JAddress;
+use std::net::IpAddr;
 
 /// A node's address: a JGroups address or a persistent UUID.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -40,23 +41,32 @@ impl Address {
     /// `Address.hashCode()`. `org.jgroups.util.UUID.hashCode` (`UUID.java:168`) and
     /// `java.util.UUID.hashCode` differ: the former mixes the halves with `>> 32` on both, the
     /// latter XORs them first.
-    ///
-    /// Panics for a bare `IpAddress`, which MockServer's clustering never uses as a member (the
-    /// same convention `jgroups::wire::address::Address::compare_to` follows).
+    /// `IpAddress.hashCode()` is its `InetAddress`'s plus the port.
     pub fn hash_code(&self) -> i32 {
         match self {
             Address::JGroups(JAddress::Uuid { most_sig_bits: m, least_sig_bits: l })
             | Address::JGroups(JAddress::ExtendedUuid { most_sig_bits: m, least_sig_bits: l, .. }) => {
                 ((m >> 32) ^ m ^ (l >> 32) ^ l) as i32
             }
-            Address::JGroups(JAddress::IpAddress { .. }) => {
-                panic!("hashCode of a bare IpAddress member is out of scope")
+            Address::JGroups(JAddress::IpAddress { ip, port, .. }) => {
+                inet_address_hash_code(ip).wrapping_add(i32::from(*port))
             }
             Address::Persistent { msb, lsb } => {
                 let hilo = msb ^ lsb;
                 ((hilo >> 32) as i32) ^ (hilo as i32)
             }
         }
+    }
+}
+
+/// `InetAddress.hashCode()`: an IPv4 address as a big-endian `int`; for IPv6 the sum of its four words, each
+/// built from signed bytes (`component = (component << 8) + byte`). The scope id takes no part.
+fn inet_address_hash_code(ip: &IpAddr) -> i32 {
+    match ip {
+        IpAddr::V4(v4) => i32::from_be_bytes(v4.octets()),
+        IpAddr::V6(v6) => v6.octets().as_chunks::<4>().0.iter().fold(0i32, |hash, word| {
+            hash.wrapping_add(word.iter().fold(0i32, |c, &b| c.wrapping_shl(8).wrapping_add(i32::from(b as i8))))
+        }),
     }
 }
 
