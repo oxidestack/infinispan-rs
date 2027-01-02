@@ -1,17 +1,20 @@
 //! Request id allocation, outgoing message flags, and the pending-request table —
 //! `JGroupsTransport`'s request half (`upstream/core/src/main/java/org/infinispan/remoting/
 //! transport/jgroups/JGroupsTransport.java:152-166,1222-1253`) plus the correlation bookkeeping
-//! `org.infinispan.remoting.transport.impl.RequestRepository`/`AbstractRequest` do (not vendored
-//! here — this port keeps only their observable behaviour: one outstanding waiter per request id,
-//! completed exactly once). Pure Rust, no channel — `crate::remoting::transport` is the only
+//! `org.infinispan.remoting.transport.impl.RequestRepository`/`AbstractRequest` do (this port keeps
+//! their observable behaviour: one outstanding waiter per request id, completed or removed exactly
+//! once). Pure Rust, no channel — `crate::remoting::transport` is the only
 //! caller, using `jgroups`'s already-ported `RequestCorrelatorHeader`
 //! (`jgroups::wire::header::RequestCorrelatorHeader`, magic 67, protocol id 200) for the wire
 //! shape.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use tokio::sync::oneshot;
+
+use jgroups::wire::address::Address;
 use jgroups::wire::message::{FLAG_NO_FC, FLAG_NO_RELAY, FLAG_NO_TOTAL_ORDER, FLAG_OOB};
 
 use crate::remoting::dispatch::ResponseBody;
@@ -68,13 +71,69 @@ impl DeliverOrder {
     }
 }
 
+/// `ISPN000472`, what a request of a node that is closing is cancelled with (`JGroupsTransport.stop`).
+pub(crate) const STOPPING: &str = "ISPN000472: Cache manager is stopping";
+
 /// The pending-request table: one outstanding waiter per request id, completed exactly once —
-/// `RequestRepository`'s observable behaviour (not vendored; upstream's own type isn't in the
-/// vendored `core/src/main/java` slice this crate reads from directly, only referenced by
-/// `JGroupsTransport`'s `requests` field, `:1570`).
+/// `org.infinispan.remoting.transport.impl.RequestRepository`. A request leaves it as an `AbstractRequest` does:
+/// answered, cancelled (the caller timed out or stopped waiting), its target gone from the view, or the node
+/// closing.
 pub struct PendingRequests {
     next_id: AtomicI64,
-    pending: Mutex<HashMap<i64, tokio::sync::oneshot::Sender<ResponseBody>>>,
+    pending: Mutex<Table>,
+}
+
+#[derive(Default)]
+struct Table {
+    waiting: HashMap<i64, Waiter>,
+    /// The id and members of the installed view, `None` before there is one.
+    view: Option<(i64, Box<[Address]>)>,
+    closed: bool,
+}
+
+struct Waiter {
+    /// `SingleTargetRequest`'s `requestTracker.destination()`; `None` for [`PendingRequests::register`].
+    target: Option<Address>,
+    tx: oneshot::Sender<ResponseBody>,
+}
+
+/// Why [`PendingRequests::register_to`] took no request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// The target is not a member of the view.
+    NotInView,
+    /// The node is closing.
+    Closed,
+}
+
+/// One registered request. Dropping it takes its entry out of the table.
+pub(crate) struct Registration<'a> {
+    table: &'a PendingRequests,
+    id: i64,
+    rx: oneshot::Receiver<ResponseBody>,
+    answered: bool,
+}
+
+impl Registration<'_> {
+    pub(crate) fn id(&self) -> i64 {
+        self.id
+    }
+
+    /// The response, or `None` when the node closed first.
+    pub(crate) async fn response(mut self) -> Option<ResponseBody> {
+        let response = (&mut self.rx).await.ok();
+        // whatever ended the wait removed the entry
+        self.answered = true;
+        response
+    }
+}
+
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.table.cancel(self.id);
+        }
+    }
 }
 
 impl Default for PendingRequests {
@@ -89,18 +148,69 @@ impl PendingRequests {
         // Starting above NO_REQUEST_ID (-1) so the first allocated id is never mistaken for "no
         // correlation" — upstream's own `REQUEST_ID_GENERATOR` starts at 0 too
         // (`JGroupsTransport.java:167`, `AtomicLong requestIdCounter = new AtomicLong(0)`).
-        PendingRequests { next_id: AtomicI64::new(0), pending: Mutex::new(HashMap::new()) }
+        PendingRequests { next_id: AtomicI64::new(0), pending: Mutex::default() }
+    }
+
+    fn table(&self) -> MutexGuard<'_, Table> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn insert(&self, table: &mut Table, target: Option<Address>) -> (i64, oneshot::Receiver<ResponseBody>) {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        table.waiting.insert(id, Waiter { target, tx });
+        (id, rx)
     }
 
     /// Allocates a fresh request id and registers a waiter for it, returning both. `fetch_add` on
     /// an `AtomicI64` never repeats within this process's lifetime for any realistic request
     /// volume (matches `AtomicLong.getAndIncrement`, `JGroupsTransport.java:1259` area — not a
-    /// cited line, upstream's own counter is equally unbounded).
-    pub fn register(&self) -> (i64, tokio::sync::oneshot::Receiver<ResponseBody>) {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        self.pending.lock().unwrap().insert(id, tx);
-        (id, rx)
+    /// cited line, upstream's own counter is equally unbounded). The caller removes the entry with
+    /// [`cancel`](Self::cancel) if it stops waiting.
+    pub fn register(&self) -> (i64, oneshot::Receiver<ResponseBody>) {
+        self.insert(&mut self.table(), None)
+    }
+
+    /// A request to `target`, refused as `JGroupsTransport.invokeCommand` refuses to send it.
+    pub(crate) fn register_to(&self, target: &Address) -> Result<Registration<'_>, Refused> {
+        let mut table = self.table();
+        if table.closed {
+            return Err(Refused::Closed);
+        }
+        if table.view.as_ref().is_some_and(|(_, members)| !members.contains(target)) {
+            return Err(Refused::NotInView);
+        }
+        let (id, rx) = self.insert(&mut table, Some(target.clone()));
+        Ok(Registration { table: self, id, rx, answered: false })
+    }
+
+    /// `JGroupsTransport.receiveClusterView`: a view newer than the installed one answers `CacheNotFoundResponse`
+    /// for every target it no longer has (`SingleTargetRequest.onNewView`).
+    pub(crate) fn install_view(&self, view_id: i64, members: &[Address]) {
+        let mut table = self.table();
+        if table.view.as_ref().is_some_and(|(installed, _)| *installed >= view_id) {
+            return;
+        }
+        table.view = Some((view_id, members.into()));
+        let gone = table.waiting.extract_if(|_, w| w.target.as_ref().is_some_and(|t| !members.contains(t)));
+        for (_, waiter) in gone {
+            let _ = waiter.tx.send(ResponseBody::CacheNotFound);
+        }
+    }
+
+    /// `JGroupsTransport.stop`: cancels every request and takes no new one until [`open`](Self::open).
+    pub(crate) fn close(&self) {
+        let mut table = self.table();
+        table.closed = true;
+        table.view = None;
+        table.waiting.clear();
+    }
+
+    /// Takes requests again, before a channel connects: its views start over.
+    pub(crate) fn open(&self) {
+        let mut table = self.table();
+        table.closed = false;
+        table.view = None;
     }
 
     /// `processResponse`'s `requests.addResponse(requestId, address, response)` (`:1570`): complete
@@ -109,24 +219,21 @@ impl PendingRequests {
     /// not an error here, matching upstream's map-based `addResponse` which is a no-op for an
     /// unknown/already-completed id).
     pub fn complete(&self, req_id: i64, response: ResponseBody) {
-        if let Some(tx) = self.pending.lock().unwrap().remove(&req_id) {
-            let _ = tx.send(response);
+        let waiter = self.table().waiting.remove(&req_id);
+        if let Some(waiter) = waiter {
+            let _ = waiter.tx.send(response);
         }
     }
 
-    /// Drops a waiter without completing it (a request that will never get a response — the
-    /// channel disconnected already tore down, or a caller gave up). Not a literal upstream method
-    /// (`RequestRepository` isn't vendored); kept for symmetry with `register` so
-    /// `remoting::transport` never leaks a map entry for a request whose `Receiver` was dropped
-    /// without ever being awaited.
+    /// `AbstractRequest.cancel`: takes the request out without completing it.
     pub fn cancel(&self, req_id: i64) {
-        self.pending.lock().unwrap().remove(&req_id);
+        self.table().waiting.remove(&req_id);
     }
 
     /// The number of requests awaiting a response.
     #[cfg(test)]
     pub fn pending_count(&self) -> usize {
-        self.pending.lock().unwrap().len()
+        self.table().waiting.len()
     }
 }
 
