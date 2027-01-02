@@ -32,6 +32,7 @@ use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
 use jgroups::channel::{ChannelError, JChannel, UpHandler};
+use jgroups::protocols::gms::MembershipListener;
 use jgroups::stack::BoxFuture;
 use jgroups::wire::address::Address;
 use jgroups::wire::header::{HeaderValue, RequestCorrelatorHeader, REQCORR_EXC_RSP, REQCORR_REQ, REQCORR_RSP};
@@ -40,7 +41,7 @@ use jgroups::wire::message::{Message, Payload, TRANSIENT_FLAG_DONT_LOOPBACK};
 use jgroups::wire::view::View;
 
 use crate::remoting::dispatch::{self, Action, Kind, ResponseBody};
-use crate::remoting::request_correlator::{DeliverOrder, PendingRequests, REPLY_FLAGS};
+use crate::remoting::request_correlator::{DeliverOrder, PendingRequests, REPLY_FLAGS, Refused, STOPPING};
 
 /// A failure to create, connect or use the channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +168,15 @@ impl UpHandler for TransportUpHandler {
     }
 }
 
+/// `JGroupsTransport.viewAccepted` as far as the pending requests go.
+struct RequestsViewListener(Arc<Inner>);
+
+impl MembershipListener for RequestsViewListener {
+    fn view_accepted<'a>(&'a self, view: &'a View, _subgroups: Option<&'a [View]>) -> BoxFuture<'a, ()> {
+        Box::pin(async move { self.0.pending.install_view(view.view_id.id, &view.members) })
+    }
+}
+
 /// `org.infinispan.remoting.transport.jgroups.JGroupsTransport`: channel lifecycle, fire-and-forget
 /// dispatch, and now (pass 2) correlated request/response over the real `UpHandler` seam.
 pub struct Transport {
@@ -190,6 +200,8 @@ impl Transport {
         let inner = Arc::new(Inner { channel, running: AtomicBool::new(false), inbound_tx, pending: PendingRequests::new() });
 
         inner.channel.set_up_handler(Some(Arc::new(TransportUpHandler(inner.clone())) as Arc<dyn UpHandler>)).await;
+        // before any caller's listener, so that requests are answered before it reacts to the view
+        inner.channel.gms().add_membership_listener(Arc::new(RequestsViewListener(inner.clone())));
 
         let log_inner = inner.clone();
         let view_log_task = tokio::spawn(async move { Transport::view_log_loop(log_inner).await });
@@ -199,7 +211,10 @@ impl Transport {
 
     /// `JGroupsTransport.startJGroupsChannelIfNeeded`/`channel.connect(clusterName)` (`:601-610`).
     pub async fn connect(&self, cluster_name: &str) -> Result<View, TransportError> {
-        Ok(self.inner.channel.connect(cluster_name).await?)
+        self.inner.pending.open();
+        let view = self.inner.channel.connect(cluster_name).await?;
+        self.inner.pending.install_view(view.view_id.id, &view.members);
+        Ok(view)
     }
 
     /// `JChannel.setReceiver(..)`'s `viewAccepted(view)` / `MergeView` callback seam
@@ -268,18 +283,35 @@ impl Transport {
     /// otherwise also loop back locally, only to be dropped anyway by `processRequest`'s own
     /// `src.equals(local)` check, `:1521-1526` — the JGRP-2205 comment there is explicit that this
     /// flag is *not* what makes self-sent filtering correct). Set here for the same reason.
+    ///
+    /// A target that is not in the view, or leaves it before it answers, resolves to
+    /// [`ResponseBody::CacheNotFound`]; [`disconnect`](Self::disconnect) fails the request. Dropping the
+    /// future, as a timeout does, forgets the request, and a later answer is ignored.
     pub async fn send_request(&self, dest: Address, payload: Vec<u8>, order: DeliverOrder) -> Result<ResponseBody, TransportError> {
-        let (req_id, rx) = self.inner.pending.register();
+        let pending = &self.inner.pending;
+        let registered = match pending.register_to(&dest) {
+            // the listener may be behind the channel's own view, which a caller can already have seen
+            Err(Refused::NotInView) => {
+                if let Some(view) = self.inner.channel.view().await {
+                    pending.install_view(view.view_id.id, &view.members);
+                }
+                pending.register_to(&dest)
+            }
+            registered => registered,
+        };
+        let request = match registered {
+            Ok(request) => request,
+            Err(Refused::NotInView) => return Ok(ResponseBody::CacheNotFound),
+            Err(Refused::Closed) => return Err(TransportError(STOPPING.into())),
+        };
         let mut msg = Message::bytes(Some(dest), payload);
         msg.flags = order.message_flags(true);
         msg.transient_flags |= TRANSIENT_FLAG_DONT_LOOPBACK;
-        msg.put_header(PROT_ID_REQUEST_CORRELATOR, HeaderValue::RequestCorrelator(RequestCorrelatorHeader { kind: REQCORR_REQ, req_id, corr_id: 0 }));
+        let header = RequestCorrelatorHeader { kind: REQCORR_REQ, req_id: request.id(), corr_id: 0 };
+        msg.put_header(PROT_ID_REQUEST_CORRELATOR, HeaderValue::RequestCorrelator(header));
 
-        if let Err(e) = self.inner.channel.send_message(msg).await {
-            self.inner.pending.cancel(req_id);
-            return Err(e.into());
-        }
-        rx.await.map_err(|_| TransportError("the pending request was cancelled before a response arrived".to_string()))
+        self.inner.channel.send_message(msg).await?;
+        request.response().await.ok_or_else(|| TransportError(STOPPING.into()))
     }
 
     /// Answers a correlated request received via [`recv_command`](Self::recv_command)'s
@@ -302,8 +334,9 @@ impl Transport {
         self.inbound_rx.lock().await.recv().await
     }
 
-    /// Disconnects and closes the channel.
+    /// Disconnects and closes the channel; the requests still waiting fail.
     pub async fn disconnect(&self) {
+        self.inner.pending.close();
         self.inner.channel.disconnect().await;
         self.view_log_task.abort();
     }
@@ -552,6 +585,90 @@ mod tests {
         assert_eq!(seen_reply_flags.load(Ordering::SeqCst), REPLY_FLAGS);
 
         a.disconnect().await;
+        b.disconnect().await;
+    }
+
+    // `AbstractRequest`: whatever completes or cancels a request takes it out of the `RequestRepository`.
+
+    async fn received(t: &Transport) -> ReceivedCommand {
+        tokio::time::timeout(Duration::from_secs(2), t.recv_command()).await.unwrap().unwrap()
+    }
+
+    /// A request from `a` to `dest`, running until it is answered.
+    fn requesting(a: &Arc<Transport>, dest: Address) -> JoinHandle<Result<ResponseBody, TransportError>> {
+        let a = a.clone();
+        tokio::spawn(async move { a.send_request(dest, b"cmd".to_vec(), DeliverOrder::None).await })
+    }
+
+    #[tokio::test]
+    async fn a_request_that_times_out_leaves_the_table() {
+        let (a, b) = two_joined("PendingTimeout").await;
+        let dest = b.local_address().clone();
+        let request = a.send_request(dest, b"cmd".to_vec(), DeliverOrder::None);
+        assert!(tokio::time::timeout(Duration::from_millis(200), request).await.is_err());
+        assert_eq!(a.inner.pending.pending_count(), 0);
+        a.disconnect().await;
+        b.disconnect().await;
+    }
+
+    #[tokio::test]
+    async fn a_dropped_request_leaves_the_table_and_its_late_answer_is_ignored() {
+        let (a, b) = two_joined("PendingDropped").await;
+        let a = Arc::new(a);
+        let request = requesting(&a, b.local_address().clone());
+        let cmd = received(&b).await;
+        assert_eq!(a.inner.pending.pending_count(), 1);
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        assert_eq!(a.inner.pending.pending_count(), 0);
+
+        b.send_reply(cmd.reply_to.unwrap(), Vec::new()).await.unwrap();
+        // the next request is answered after the late one has arrived, and gets its own answer
+        let next = requesting(&a, b.local_address().clone());
+        b.send_reply(received(&b).await.reply_to.unwrap(), vec![0]).await.unwrap();
+        let answer = tokio::time::timeout(Duration::from_secs(2), next).await.unwrap().unwrap();
+        assert_eq!(answer, Ok(ResponseBody::SuccessfulEmpty));
+        assert_eq!(a.inner.pending.pending_count(), 0);
+        a.disconnect().await;
+        b.disconnect().await;
+    }
+
+    // `SingleTargetRequest.onNewView`: a target outside the view has answered `CacheNotFoundResponse`.
+    #[tokio::test]
+    async fn a_request_whose_target_leaves_is_answered_cache_not_found() {
+        let (a, b) = two_joined("PendingLeave").await;
+        let a = Arc::new(a);
+        let dest = b.local_address().clone();
+        let request = requesting(&a, dest.clone());
+        received(&b).await;
+        b.disconnect().await;
+        let answer = tokio::time::timeout(Duration::from_secs(5), request).await.expect("answered by the view").unwrap();
+        assert_eq!(answer, Ok(ResponseBody::CacheNotFound));
+        assert_eq!(a.inner.pending.pending_count(), 0);
+
+        // `JGroupsTransport.invokeCommand`: a target that is not in the view is not sent to
+        let answer = tokio::time::timeout(Duration::from_secs(2), requesting(&a, dest)).await.expect("answered at once").unwrap();
+        assert_eq!(answer, Ok(ResponseBody::CacheNotFound));
+        assert_eq!(a.inner.pending.pending_count(), 0);
+        a.disconnect().await;
+    }
+
+    // `JGroupsTransport.stop`: every request is cancelled with `cacheManagerIsStopping()`.
+    #[tokio::test]
+    async fn closing_the_node_cancels_its_requests() {
+        let (a, b) = two_joined("PendingClose").await;
+        let a = Arc::new(a);
+        let dest = b.local_address().clone();
+        let request = requesting(&a, dest.clone());
+        received(&b).await;
+        a.disconnect().await;
+        let answer = tokio::time::timeout(Duration::from_secs(2), request).await.expect("cancelled by the close").unwrap();
+        assert_eq!(answer, Err(TransportError("ISPN000472: Cache manager is stopping".into())));
+        assert_eq!(a.inner.pending.pending_count(), 0);
+
+        let answer = tokio::time::timeout(Duration::from_secs(2), requesting(&a, dest)).await.expect("refused").unwrap();
+        assert_eq!(answer, Err(TransportError("ISPN000472: Cache manager is stopping".into())));
+        assert_eq!(a.inner.pending.pending_count(), 0);
         b.disconnect().await;
     }
 }
