@@ -16,6 +16,11 @@ public class TopologyWireVectorGen {
    public static void main(String[] args) throws Exception {
       try (Marshal m = new Marshal(); PrintWriter out = new PrintWriter(args[0], "UTF-8")) {
          CacheTopology.Phase[] phases = {CacheTopology.Phase.READ_OLD_WRITE_ALL, CacheTopology.Phase.READ_ALL_WRITE_ALL, CacheTopology.Phase.READ_NEW_WRITE_ALL};
+         // the address of a member with a site, rack and machine, which has an externalizer of its own
+         var located = new org.jgroups.util.ExtendedUUID(0x0123456789abcdefL, 0xfedcba9876543210L);
+         for (String[] entry : new String[][] {{"site-id", "lon"}, {"rack-id", "r1"}, {"machine-id", "m1"}})
+            located.put(org.jgroups.util.Util.stringToBytes(entry[0]), org.jgroups.util.Util.stringToBytes(entry[1]));
+         out.println("address:topology-aware\t" + m.hex(new org.infinispan.remoting.transport.jgroups.JGroupsTopologyAwareAddress(located)));
          out.println("topology:stable\t" + m.hex(Scenarios.stable()));
          for (int k = 0; k < phases.length; k++) {
             out.println("topology:" + phases[k] + "\t" + m.hex(Scenarios.rebalancing(phases[k], 4 + k)));

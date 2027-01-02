@@ -14,6 +14,8 @@ its section below.
 
 ### Bug fixes
 
+- A node could not join a cluster whose Java members have a site, rack or machine configured: it failed with
+  `unknown address externalizer id: 0x1e`.
 - A remote request whose caller timed out or stopped waiting was kept until an answer arrived, so a member that never
   answers made the node grow for as long as it lived. It is now forgotten, and a late answer is ignored. A request to
   a member that is not in the view, or leaves it, answers "cache not found" at once instead of waiting for the
