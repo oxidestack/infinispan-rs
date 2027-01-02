@@ -3,14 +3,17 @@
 //! ClusterMember.java; upstream-tools/cluster/cluster.py drives both.
 
 use std::io::BufRead;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use infinispan::cache::cluster_node::ClusterNode;
 use infinispan::cache::encoder_cache::Cache;
 use infinispan::cache::write_pipeline::CacheConfig;
 use infinispan::commands::object::{CacheObject, UserValue};
-use infinispan::marshall::schema::{BiFunction, JavaHashCode, Schema};
+use infinispan::manager::CacheManager;
+use infinispan::marshall::primitives::PrimitiveValue;
+use infinispan::marshall::schema::{BiFunction, JavaHashCode, ManagerFunction, Runnable, Schema};
+use infinispan::topology::messages::{ExceptionKind, Throwable};
 use infinispan::protostream::{self, Message, TagReader, TagWriter, TypeRef};
 use infinispan::topology::transport::TopologyTransport;
 
@@ -103,6 +106,117 @@ fn object(m: &impl Message) -> CacheObject {
     CacheObject::User(UserValue::of(m).expect("a message of the schema"))
 }
 
+/// The node's name and what the cluster executor ran on it, in order.
+struct Seen {
+    name: String,
+    ran: Mutex<Vec<String>>,
+}
+
+fn ran(manager: &CacheManager, what: &str) {
+    if let Some(seen) = manager.component::<Seen>() {
+        seen.ran.lock().unwrap().push(what.into());
+    }
+}
+
+/// A message without fields, and the manager function it is.
+macro_rules! empty_function {
+    ($name:ident, $id:literal, |$manager:ident| $body:expr) => {
+        struct $name;
+
+        impl Message for $name {
+            const TYPE: TypeRef<'static> = TypeRef::Id($id);
+
+            fn encode(&self, _w: &mut TagWriter) -> protostream::Result<()> {
+                Ok(())
+            }
+
+            fn decode(r: &mut TagReader<'_>) -> protostream::Result<Self> {
+                loop {
+                    match r.read_tag()? {
+                        0 => return Ok($name),
+                        tag => {
+                            r.skip_field(tag)?;
+                        }
+                    }
+                }
+            }
+        }
+
+        impl ManagerFunction for $name {
+            fn apply(&self, $manager: &CacheManager) -> Result<CacheObject, Throwable> {
+                $body
+            }
+        }
+    };
+}
+
+// Keycloak's `ReloadCertificateFunction`, whose type id it is
+empty_function!(ReloadCertificate, 65615, |m| {
+    ran(m, "reload");
+    Ok(CacheObject::Null)
+});
+empty_function!(Report, 100011, |m| {
+    let seen = m.component::<Seen>().expect("registered at the start");
+    let ran = std::mem::take(&mut *seen.ran.lock().unwrap());
+    Ok(CacheObject::string(&format!("{}={}", seen.name, ran.join(","))))
+});
+// a type no Java member has
+empty_function!(Alien, 100014, |_m| Ok(CacheObject::Null));
+
+one_string_message!(Record, 100010);
+one_string_message!(Fail, 100012);
+
+impl Runnable for Record {
+    fn run(&self, manager: &CacheManager) -> Result<(), Throwable> {
+        ran(manager, &self.0);
+        Ok(())
+    }
+}
+
+impl ManagerFunction for Fail {
+    fn apply(&self, _manager: &CacheManager) -> Result<CacheObject, Throwable> {
+        Err(Throwable::new(ExceptionKind::Generic("java.lang.IllegalStateException".into()), Some(self.0.clone())))
+    }
+}
+
+fn describe(answer: Result<CacheObject, Throwable>) -> String {
+    match answer {
+        Ok(CacheObject::Null) => "null".into(),
+        Ok(CacheObject::Primitive(PrimitiveValue::Str(s))) => s,
+        Ok(other) => format!("unexpected:{other:?}"),
+        Err(t) => {
+            let message = t.message.unwrap_or_default();
+            if let Some((_, id)) = message.split_once("Unknown type id : ") {
+                return format!("unknown:{}", id.chars().take_while(char::is_ascii_digit).collect::<String>());
+            }
+            let class = match &t.kind {
+                ExceptionKind::Generic(class) => class.rsplit('.').next().unwrap_or_default().to_string(),
+                other => format!("{other:?}"),
+            };
+            format!("{class}:{message}")
+        }
+    }
+}
+
+/// Submits `function` to every member and joins, sorted, what each answered or failed with.
+async fn collect<F: Message + ManagerFunction + 'static>(node: &ClusterNode, function: F) -> Result<String, Throwable> {
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let into = answers.clone();
+    node.executor()
+        .submit_consumer(function, move |_, answer| {
+            into.lock().unwrap().push(describe(answer));
+            Ok(())
+        })
+        .await?;
+    let mut answers = std::mem::take(&mut *answers.lock().unwrap());
+    answers.sort();
+    Ok(answers.join(";"))
+}
+
+fn thrown(t: Throwable) -> String {
+    format!("{:?} {}", t.kind, t.message.unwrap_or_default())
+}
+
 /// A key written as `@id` is the registered message Key, any other a string.
 fn key(k: &str) -> CacheObject {
     match k.strip_prefix('@') {
@@ -186,6 +300,14 @@ async fn answer(node: &ClusterNode, cache: &Cache, p: &[&str]) -> Result<String,
             let bad = (0..n.parse::<usize>()?).filter(|i| name(local(&format!("{prefix}{i}"))) != format!("v{i}")).count();
             format!("BAD {bad}")
         }
+        ["reload"] => format!("OK {}", collect(node, ReloadCertificate).await.map_err(thrown)?),
+        ["record", text] => {
+            node.executor().submit(Record(text.into())).await.map_err(thrown)?;
+            "OK".into()
+        }
+        ["seen"] => format!("OK {}", collect(node, Report).await.map_err(thrown)?),
+        ["fail", message] => format!("OK {}", collect(node, Fail(message.into())).await.map_err(thrown)?),
+        ["alienfn"] => format!("OK {}", collect(node, Alien).await.map_err(thrown)?),
         ["size"] => format!("SIZE {}", cache.size()),
         ["view"] => format!("VIEW {}", node.transport.members().len()),
         ["topology"] => {
@@ -203,14 +325,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     log::set_logger(&Stderr).map_err(|e| e.to_string())?;
     log::set_max_level(log::LevelFilter::Info);
     let args: Vec<String> = std::env::args().collect();
-    let [_, stack, cluster, _name] = &args[..] else { return Err("cluster_node <stack file> <cluster> <name>".into()) };
+    let [_, stack, cluster, name_of_node] = &args[..] else { return Err("cluster_node <stack file> <cluster> <name>".into()) };
 
-    let node = ClusterNode::start(&std::fs::read_to_string(stack)?, cluster, Duration::from_secs(60)).await?;
     let mut schema = Schema::default();
     schema.comparable::<Item>()?;
     schema.key::<Key>()?;
     schema.bi_function::<Append>()?;
-    let mut config = CacheConfig::new("repl").with_schema(Arc::new(schema));
+    schema.manager_function::<ReloadCertificate>()?;
+    schema.manager_function::<Report>()?;
+    schema.manager_function::<Fail>()?;
+    schema.runnable::<Record>()?;
+    let schema = Arc::new(schema);
+    let stack = std::fs::read_to_string(stack)?;
+    let node = ClusterNode::start_with_schema(&stack, cluster, Duration::from_secs(60), schema.clone()).await?;
+    node.manager().register_component(Arc::new(Seen { name: name_of_node.clone(), ran: Mutex::default() }));
+    let mut config = CacheConfig::new("repl").with_schema(schema);
     config.remote_timeout = Duration::from_secs(30);
     config.state_transfer_timeout = Duration::from_secs(60);
     let (cache, _) = node.start_cache(config).await.map_err(|e| e.0)?;

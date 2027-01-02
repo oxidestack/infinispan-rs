@@ -537,8 +537,8 @@ needs the sources: `git submodule update --init`.
 | `core/lock/singlelock/replicated/pessimistic/BasicSingleLockRepPessimisticTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/lock/singlelock/replicated/pessimistic/InitiatorCrashPessimisticReplTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/lock/singlelock/replicated/pessimistic/LockOwnerCrashPessimisticReplTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
-| `core/manager/AllClusterExecutorExecutionPolicyTest` | in | not yet | cluster executor |
-| `core/manager/AllClusterExecutorTest` | in | not yet | cluster executor |
+| `core/manager/AllClusterExecutorExecutionPolicyTest` | in | ported | cluster executor |
+| `core/manager/AllClusterExecutorTest` | in | adapted | cluster executor |
 | `core/manager/CacheDependencyTest` | in | not yet | cache manager and cache configuration |
 | `core/manager/CacheManagerAdminImmutableTest` | out | - | cluster-wide cache administration at run time |
 | `core/manager/CacheManagerAdminPermanentTest` | out | - | cluster-wide cache administration at run time |
@@ -549,9 +549,9 @@ needs the sources: `git submodule update --init`.
 | `core/manager/CacheManagerXmlConfigurationTest` | in | not yet | XML configuration |
 | `core/manager/ConcurrentCacheManagerTest` | in | not yet | cache manager and cache configuration |
 | `core/manager/DefaultCacheManagerHelper` | out | - | shared base or helper of other classes, no test method of its own |
-| `core/manager/FailOverClusterExecutorTest` | in | not yet | cluster executor |
+| `core/manager/FailOverClusterExecutorTest` | in | ported | cluster executor |
 | `core/manager/ImmutableCacheManagerAdminTest` | out | - | cluster-wide cache administration at run time |
-| `core/manager/SingleClusterExecutorExecutionPolicyTest` | in | not yet | cluster executor |
+| `core/manager/SingleClusterExecutorExecutionPolicyTest` | in | ported | cluster executor |
 | `core/manager/SingleClusterExecutorTest` | in | no test methods | cluster executor |
 | `core/manager/TestModuleRepository` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/manager/impl/InternalCacheManagerMock` | out | - | shared base or helper of other classes, no test method of its own |

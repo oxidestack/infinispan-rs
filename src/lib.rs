@@ -47,6 +47,8 @@
 //! real jgroups-rs channel in [`topology::jgroups_transport`], an in-memory cluster in
 //! [`topology::testing`]).
 
+//! `manager` is the cluster executor: registered functions and runnables submitted to all or one of the members.
+
 //! `commands` and `cache` are the REPL_SYNC non-transactional write path:
 //! `SingleRpcCommand`-wrapped `PutKeyValue`/`Compute`/`Replace`/`Remove`/`Clear` commands and
 //! `ClusteredGet` with byte-exact externalizers (against `tests/vectors/write_commands.hex`, from the real
@@ -80,6 +82,7 @@ pub mod cache;
 pub mod ch;
 pub mod commands;
 pub mod factories;
+pub mod manager;
 pub mod marshall;
 pub mod notify;
 pub mod protostream;

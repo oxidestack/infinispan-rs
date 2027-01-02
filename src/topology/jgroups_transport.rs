@@ -21,6 +21,8 @@ use super::support::{BoxFuture, eager_spawn};
 use super::transport::{RemoteError, TopologyTransport};
 use super::wire::{ObjectInput, ObjectOutput};
 use crate::ch::address::Address;
+use crate::manager::commands::ExecutorCommand;
+use crate::manager::CacheManager;
 use crate::remoting::dispatch::ResponseBody;
 use crate::remoting::request_correlator::DeliverOrder;
 use crate::remoting::transport::{Transport, TransportError};
@@ -99,6 +101,7 @@ pub struct JGroupsTopologyTransport {
     view_tx: watch::Sender<i32>,
     node: OnceLock<Arc<TopologyNode>>,
     cache_sink: OnceLock<Arc<dyn CacheRpcSink>>,
+    manager: OnceLock<Arc<CacheManager>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     /// Fire-and-forget sends, drained in order by one task so that two broadcasts leave in the order
     /// they were requested (NAKACK2 numbers them when they are sent).
@@ -130,6 +133,7 @@ impl JGroupsTopologyTransport {
             view_tx: watch::channel(id).0,
             node: OnceLock::new(),
             cache_sink: OnceLock::new(),
+            manager: OnceLock::new(),
             tasks: Mutex::new(vec![sender]),
             outbound,
         }))
@@ -162,6 +166,20 @@ impl JGroupsTopologyTransport {
                             if let Some(token) = cmd.reply_to {
                                 let bytes = answer.unwrap_or_else(|| encode_response(&Response::Successful(None)));
                                 let _ = this.inner.send_reply(token, bytes).await;
+                            }
+                        });
+                        continue;
+                    }
+                    if ExecutorCommand::is_executor_command(&cmd.body) {
+                        let manager = this.manager.get().cloned();
+                        let this = this.clone();
+                        tokio::spawn(async move {
+                            let answer = match manager {
+                                Some(manager) => manager.handle_command(&cmd.body).await,
+                                None => encode_response(&Response::CacheNotFound),
+                            };
+                            if let Some(token) = cmd.reply_to {
+                                let _ = this.inner.send_reply(token, answer).await;
                             }
                         });
                         continue;
@@ -214,6 +232,17 @@ impl JGroupsTopologyTransport {
     /// Where cache-level commands received from the cluster are handled.
     pub fn set_cache_sink(&self, sink: Arc<dyn CacheRpcSink>) {
         let _ = self.cache_sink.set(sink);
+    }
+
+    /// Who runs the cluster executor's commands received from the cluster. Set it before [`attach`](Self::attach),
+    /// or a command that arrives in between is answered as a node without the component answers it.
+    pub fn set_cache_manager(&self, manager: Arc<CacheManager>) {
+        let _ = self.manager.set(manager);
+    }
+
+    /// `sendTo` of a command that is not a topology one, in order with the other plain messages.
+    pub(crate) fn send_bytes(&self, target: &Address, request: Vec<u8>) {
+        let _ = self.outbound.send((Some(to_jgroups(target)), request));
     }
 
     /// A correlated cache-level request (`RpcManager.invokeCommand`): the answer is a `Response`

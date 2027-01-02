@@ -54,6 +54,7 @@ run gen.ExpiryVectorGen expiry.hex
 run gen.MarshallerValueVectorGen marshaller_values.hex
 run gen.ResponseVectorGen responses.hex
 run gen.UserSchemaVectorGen user_schema.hex
+run gen.ExecutorVectorGen cluster_executor.hex
 # GEN-LIST-END
 
 if [[ "$CHECK" == "1" ]]; then

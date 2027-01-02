@@ -2,15 +2,18 @@ package gen;
 
 import java.util.Objects;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
+import org.infinispan.manager.EmbeddedCacheManager;
 import org.infinispan.protostream.GeneratedSchema;
 import org.infinispan.protostream.annotations.ProtoFactory;
 import org.infinispan.protostream.annotations.ProtoField;
 import org.infinispan.protostream.annotations.ProtoSchema;
 import org.infinispan.protostream.annotations.ProtoTypeId;
 
-/** An application's schema, as one registers it: two messages, a bi-function and a predicate, by type id. */
+/** An application's schema, as one registers it: two messages, a bi-function, a predicate and the cluster
+ * executor's operations, by type id. */
 public final class AppTypes {
 
    @ProtoTypeId(100001)
@@ -93,7 +96,91 @@ public final class AppTypes {
       }
    }
 
-   @ProtoSchema(includeClasses = {Item.class, Key.class, Append.class, HasPrefix.class},
+   /** What the cluster executor ran on this member, in order. */
+   static final java.util.List<String> SEEN = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+
+   /**
+    * Keycloak 26.5.3's ReloadCertificateFunction on the wire: a message without fields under its type id
+    * ({@code Marshalling.RELOAD_CERTIFICATE_FUNCTION}).
+    */
+   @ProtoTypeId(65615)
+   public static final class ReloadCertificate implements Function<EmbeddedCacheManager, Void> {
+      @ProtoFactory
+      ReloadCertificate() {
+      }
+
+      @Override
+      public Void apply(EmbeddedCacheManager manager) {
+         SEEN.add("reload");
+         return null;
+      }
+   }
+
+   /** A Runnable. */
+   @ProtoTypeId(100010)
+   public static final class Record implements Runnable {
+      @ProtoField(1)
+      final String text;
+
+      @ProtoFactory
+      Record(String text) {
+         this.text = text;
+      }
+
+      @Override
+      public void run() {
+         SEEN.add(text);
+      }
+   }
+
+   /** Answers with the member's name and what it ran since the last time it was asked. */
+   @ProtoTypeId(100011)
+   public static final class Seen implements Function<EmbeddedCacheManager, String> {
+      @ProtoFactory
+      Seen() {
+      }
+
+      @Override
+      public String apply(EmbeddedCacheManager manager) {
+         synchronized (SEEN) {
+            String answer = manager.getCacheManagerConfiguration().transport().nodeName() + "=" + String.join(",", SEEN);
+            SEEN.clear();
+            return answer;
+         }
+      }
+   }
+
+   @ProtoTypeId(100012)
+   public static final class Fail implements Function<EmbeddedCacheManager, Void> {
+      @ProtoField(1)
+      final String message;
+
+      @ProtoFactory
+      Fail(String message) {
+         this.message = message;
+      }
+
+      @Override
+      public Void apply(EmbeddedCacheManager manager) {
+         throw new IllegalStateException(message);
+      }
+   }
+
+   /** A function only Java members have. */
+   @ProtoTypeId(100013)
+   public static final class Alien implements Function<EmbeddedCacheManager, Void> {
+      @ProtoFactory
+      Alien() {
+      }
+
+      @Override
+      public Void apply(EmbeddedCacheManager manager) {
+         return null;
+      }
+   }
+
+   @ProtoSchema(includeClasses = {Item.class, Key.class, Append.class, HasPrefix.class, ReloadCertificate.class,
+         Record.class, Seen.class, Fail.class, Alien.class},
          schemaFileName = "app.proto", schemaFilePath = "proto", schemaPackageName = "app", service = false)
    public interface AppSchema extends GeneratedSchema {
    }

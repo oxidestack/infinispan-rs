@@ -215,7 +215,12 @@ pub enum Response {
 impl Response {
     /// An `ExceptionResponse` of an exception with no cause.
     pub fn exception(kind: ExceptionKind, message: Option<String>) -> Self {
-        Response::Exception(Box::new(Throwable::new(kind, message)))
+        Self::exception_of(Throwable::new(kind, message))
+    }
+
+    /// An `ExceptionResponse` of `t`.
+    pub fn exception_of(t: Throwable) -> Self {
+        Response::Exception(Box::new(t))
     }
 }
 
