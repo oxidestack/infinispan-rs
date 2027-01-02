@@ -9,15 +9,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use infinispan::cache::cluster_node::ClusterNode;
 use infinispan::ch::address::Address;
 use infinispan::commands::object::CacheObject;
 use infinispan::manager::{CacheManager, ClusterExecutionPolicy, ClusterExecutor, CommandTransport};
 use infinispan::marshall::primitives::PrimitiveValue;
 use infinispan::marshall::schema::{ManagerFunction, Runnable, Schema};
 use infinispan::protostream::{self, Message, TagReader, TagWriter, TypeRef};
+use infinispan::remoting::transport::TransportTopology;
 use infinispan::topology::messages::{ExceptionKind, Response, TIMEOUT_EXCEPTION, Throwable};
 use infinispan::topology::support::BoxFuture;
-use infinispan::topology::transport::RemoteError;
+use infinispan::topology::transport::{RemoteError, TopologyTransport};
 use infinispan::topology::wire::ObjectInput;
 use jgroups::wire::address::Address as JAddress;
 
@@ -698,4 +700,39 @@ async fn a_command_past_the_blocking_pool_and_its_queue_is_refused() {
     assert_eq!(c.invocations(), 2);
     // a finished command frees its place
     within(executor.submit(Occupies)).await.unwrap();
+}
+
+// `JGroupsTransport.generateAddress`: a node's address carries its transport's site, rack and machine.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_is_where_its_transport_configuration_says() {
+    let stack = |hosts: &str| {
+        format!(
+            r#"<config><TCP bind_addr="127.0.0.1" bind_port="0" port_range="0"/><TCPPING initial_hosts="{hosts}" port_range="0"/></config>"#
+        )
+    };
+    let schema = schema();
+    let mut nodes = Vec::new();
+    let mut hosts = String::new();
+    for rack in ["r1", "r2"] {
+        let topology = TransportTopology { site: Some("s".into()), rack: Some(rack.into()), machine: None };
+        let node = within(ClusterNode::start_with_topology(&stack(&hosts), "Placed", Duration::from_secs(10), schema.clone(), &topology))
+            .await
+            .unwrap();
+        node.manager().register_component(Arc::new(Place(rack.into())));
+        if let JAddress::IpAddress { port, .. } = node.transport.transport().physical_address() {
+            hosts = format!("127.0.0.1[{port}]");
+        }
+        nodes.push(node);
+    }
+    eventually(|| TopologyTransport::members(nodes[0].transport.as_ref()).len() == 2).await;
+
+    for (policy, place) in [(ClusterExecutionPolicy::SameRack, "r1"), (ClusterExecutionPolicy::DifferentRack, "r2")] {
+        let executor = nodes[0].executor().filter_targets_by_policy(policy).unwrap();
+        let (seen, outcome) = answers(executor, Where).await;
+        outcome.unwrap();
+        assert_eq!(seen, [Ok(CacheObject::string(place))], "{policy:?}");
+    }
+    for node in &nodes {
+        node.stop().await;
+    }
 }

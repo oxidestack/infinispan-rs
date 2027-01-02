@@ -25,7 +25,7 @@ use crate::manager::commands::ExecutorCommand;
 use crate::manager::CacheManager;
 use crate::remoting::dispatch::ResponseBody;
 use crate::remoting::request_correlator::DeliverOrder;
-use crate::remoting::transport::{Transport, TransportError};
+use crate::remoting::transport::{Transport, TransportError, TransportTopology};
 
 fn to_jgroups(a: &Address) -> JAddress {
     match a {
@@ -111,7 +111,12 @@ pub struct JGroupsTopologyTransport {
 impl JGroupsTopologyTransport {
     /// Build the channel from `stack_xml`, join `cluster_name` and mark the transport started.
     pub async fn connect(stack_xml: &str, cluster_name: &str) -> Result<Arc<Self>, TransportError> {
-        let inner = Arc::new(Transport::new(stack_xml).await?);
+        Self::connect_with_topology(stack_xml, cluster_name, &TransportTopology::default()).await
+    }
+
+    /// [`connect`](Self::connect) for a node at `topology`.
+    pub async fn connect_with_topology(stack_xml: &str, cluster_name: &str, topology: &TransportTopology) -> Result<Arc<Self>, TransportError> {
+        let inner = Arc::new(Transport::with_topology(stack_xml, topology).await?);
         let view = inner.connect(cluster_name).await?;
         inner.mark_started();
         let local = Address::JGroups(inner.local_address());

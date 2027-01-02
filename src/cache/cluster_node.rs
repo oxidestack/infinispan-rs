@@ -26,7 +26,7 @@ use crate::topology::support::BoxFuture;
 use crate::topology::testing::{PhaseConfirmingHandler, TransferHook, repl_join_info_with_timeout};
 use crate::topology::local_topology_manager::{AllowReadWritesPartitionHandling, PartitionHandling};
 use crate::topology::wire::ObjectOutput;
-use crate::remoting::transport::TransportError;
+use crate::remoting::transport::{TransportError, TransportTopology};
 
 type Engines = Arc<Mutex<HashMap<String, Arc<CacheEngine>>>>;
 
@@ -160,7 +160,19 @@ impl ClusterNode {
         global_timeout: Duration,
         schema: Arc<Schema>,
     ) -> Result<Arc<Self>, TransportError> {
-        let transport = JGroupsTopologyTransport::connect(stack_xml, cluster_name).await?;
+        Self::start_with_topology(stack_xml, cluster_name, global_timeout, schema, &TransportTopology::default()).await
+    }
+
+    /// [`start_with_schema`](Self::start_with_schema) for a node at `topology`, the transport configuration's
+    /// site, rack and machine.
+    pub async fn start_with_topology(
+        stack_xml: &str,
+        cluster_name: &str,
+        global_timeout: Duration,
+        schema: Arc<Schema>,
+        topology: &TransportTopology,
+    ) -> Result<Arc<Self>, TransportError> {
+        let transport = JGroupsTopologyTransport::connect_with_topology(stack_xml, cluster_name, topology).await?;
         let node = TopologyNode::new(transport.clone(), TopologyConfig { global_timeout });
         let engines: Engines = Arc::new(Mutex::new(HashMap::new()));
         transport.set_cache_sink(Arc::new(EngineRouter(engines.clone())));

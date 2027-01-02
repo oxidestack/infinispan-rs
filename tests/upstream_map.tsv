@@ -475,6 +475,7 @@ state_transfer_remove_race::a_retried_removal_reaches_every_owner	own	-	-
 fail_silently::a_write_that_cannot_lock_fails_silently_when_asked_to	own	-	-
 state_transfer_remove_race::a_member_merged_back_drops_what_the_majority_removed	own	-	-
 cluster_executor::a_command_past_the_blocking_pool_and_its_queue_is_refused	own	-	-
+cluster_executor::a_node_is_where_its_transport_configuration_says	own	-	-
 cluster_executor::test_executor_runnable	ported	AllClusterExecutorTest#testExecutorRunnable	-
 cluster_executor::test_executor_local_runnable	ported	AllClusterExecutorTest#testExecutorLocalRunnable	-
 cluster_executor::test_executor_3_nodes_runnable	ported	AllClusterExecutorTest#testExecutor3NodesRunnable	-
