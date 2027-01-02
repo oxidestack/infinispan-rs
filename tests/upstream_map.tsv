@@ -207,9 +207,13 @@ lib::remoting::request_correlator::tests::registered_ids_are_distinct_and_monoto
 lib::remoting::request_correlator::tests::request_flags_match_upstreams_three_constants	own	-	-
 lib::remoting::transport::tests::a_correlated_request_is_answered_and_completes_the_callers_future	own	-	-
 lib::remoting::transport::tests::a_correlated_request_sent_to_self_is_dropped_not_invoked_or_answered	own	-	-
+lib::remoting::transport::tests::a_dropped_request_leaves_the_table_and_its_late_answer_is_ignored	own	-	-
 lib::remoting::transport::tests::a_fire_and_forget_message_sent_to_self_is_not_delivered	own	-	-
 lib::remoting::transport::tests::a_request_before_start_answers_cache_not_found_over_the_real_channel	own	-	-
+lib::remoting::transport::tests::a_request_that_times_out_leaves_the_table	own	-	-
+lib::remoting::transport::tests::a_request_whose_target_leaves_is_answered_cache_not_found	own	-	-
 lib::remoting::transport::tests::a_view_of_a_host_less_ip_address_prints_as_jgroups_prints_it	own	-	-
+lib::remoting::transport::tests::closing_the_node_cancels_its_requests	own	-	-
 lib::remoting::transport::tests::fire_and_forget_arrives_with_the_real_payload_bytes	own	-	-
 lib::remoting::transport::tests::request_and_reply_flags_match_upstreams_constants_on_the_wire	own	-	-
 lib::topology::jgroups_transport::tests::a_view_that_is_not_newer_is_rejected	own	-	-
