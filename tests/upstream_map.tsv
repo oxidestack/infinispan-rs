@@ -646,3 +646,5 @@ state_transfer_remove_race_layouts::retried::repl_sync_remove	own	-	-
 state_transfer_remove_race_layouts::retried::repl_sync_compute_if_present	own	-	-
 state_transfer_remove_race_layouts::retried::dist_sync_remove	own	-	-
 state_transfer_remove_race_layouts::retried::dist_sync_compute_if_present	own	-	-
+fail_silently_layouts::a_write_of_a_locked_key_fails_silently_in_a_repl_sync_cache	own	-	-
+fail_silently_layouts::a_write_of_a_locked_key_fails_silently_in_a_dist_sync_cache	own	-	-

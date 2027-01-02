@@ -49,8 +49,11 @@ impl CacheEngine {
     /// under `IGNORE_RETURN_VALUES`.
     pub(crate) async fn execute_put_map(self: &Arc<Self>, mut map: PutMap) -> Result<Entries, CacheError> {
         let deadline = tokio::time::Instant::now() + self.cfg.remote_timeout;
-        loop {
-            let topology = self.current_topology()?;
+        let error = loop {
+            let topology = match self.current_topology() {
+                Ok(t) => t,
+                Err(e) => break e,
+            };
             map.topology_id = topology.topology_id;
             if let Some(h) = self.execute_hook() {
                 h.before_write(&self.address(), &WriteCommand::PutMap(map.clone())).await;
@@ -58,13 +61,21 @@ impl CacheEngine {
             let attempt = if map.flags & flags::CACHE_MODE_LOCAL != 0 { self.apply_entries_here(&map, true).map_err(Attempt::Fail) } else { self.put_map_on_originator(&map, &topology).await };
             match attempt {
                 Ok(previous) => return Ok(previous),
-                Err(Attempt::Fail(e)) => return Err(e),
+                Err(Attempt::Fail(e)) => break e,
                 Err(Attempt::Retry) => {
                     map.flags |= flags::COMMAND_RETRY;
-                    self.await_retry_topology(topology.topology_id, deadline).await?;
+                    if let Err(e) = self.await_retry_topology(topology.topology_id, deadline).await {
+                        break e;
+                    }
                 }
             }
+        };
+        // `FAIL_SILENTLY`, as [`CacheEngine::execute`] takes it: nothing is returned in place of the error
+        if map.flags & flags::FAIL_SILENTLY == 0 {
+            return Err(error);
         }
+        log::trace!("Exception while executing code, failing silently: {error}");
+        Ok(Vec::new())
     }
 
     /// Applies every entry to this node alone.

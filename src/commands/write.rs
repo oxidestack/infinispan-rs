@@ -44,7 +44,8 @@ pub mod flags {
     pub const SKIP_LOCKING: i64 = 1 << 2;
     /// `Flag.SKIP_CACHE_LOAD`: do not load the previous value from a store.
     pub const SKIP_CACHE_LOAD: i64 = 1 << 7;
-    /// `Flag.FAIL_SILENTLY`: a lock that cannot be acquired fails the write without an error; never sent to other nodes.
+    /// `Flag.FAIL_SILENTLY`: a write that fails, on a lock it cannot take for instance, returns nothing instead of the
+    /// error; never sent to other nodes.
     pub const FAIL_SILENTLY: i64 = 1 << 8;
     /// `Flag.SKIP_OWNERSHIP_CHECK`: write even when this node does not own the key.
     pub const SKIP_OWNERSHIP_CHECK: i64 = 1 << 15;
