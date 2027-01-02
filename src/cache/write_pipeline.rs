@@ -802,7 +802,10 @@ impl CacheEngine {
                     let acks = backups.iter().map(|b| (b.clone(), None)).collect();
                     self.acks.register(cmd.invocation_id().expect("data write has an invocation id").id, dist.topology_id, acks)
                 });
-                self.send_to_backups(&cmd, segment, &backups)?;
+                match self.compute_result(&cmd, &result, dist) {
+                    Some(written) => self.send_to_backups(&written, segment, &backups)?,
+                    None => self.send_to_backups(&cmd, segment, &backups)?,
+                }
                 if let Some(wait) = wait {
                     self.await_acks(wait).await?;
                 }
@@ -812,6 +815,48 @@ impl CacheEngine {
         self.check_topology_after_apply(&cmd, &dist.write_owners)?;
         self.commit(result.mutation, origin_local);
         Ok(Outcome { value: result.value, successful: result.successful })
+    }
+
+    /// What a compute wrote here, as the plain write its backups get in its place when the function could give them
+    /// another value. `None` when they can run the function themselves.
+    ///
+    /// Infinispan 15.0.19 always sends the function. A backup that does not read the segment yet then asks an owner
+    /// for the value to run it on, and this node, which does not wait for the backups of a remote originator, may
+    /// already answer with the new one. A retry meets backups that did and did not apply the first attempt. Either way
+    /// an owner would apply the function twice and keep a value no other owner has.
+    fn compute_result(&self, cmd: &WriteCommand, result: &Perform, dist: &Distribution) -> Option<WriteCommand> {
+        let WriteCommand::Compute(c) = cmd else { return None };
+        if !cmd.has_any_flag(flags::COMMAND_RETRY) && dist.write_owners.iter().all(|o| dist.read_owners.contains(o)) {
+            return None;
+        }
+        let (key, invocation_id) = (c.key.clone(), c.invocation_id.clone());
+        Some(match &result.mutation {
+            Some(Mutation::Put { value, .. }) => WriteCommand::Put(PutKeyValue {
+                key,
+                value: value.clone(),
+                segment: c.segment,
+                metadata: c.metadata,
+                value_matcher: ValueMatcher::MatchAlways,
+                invocation_id,
+                flags: c.flags,
+                put_if_absent: false,
+                return_entry: false,
+                topology_id: c.topology_id,
+                internal_metadata: c.internal_metadata,
+            }),
+            _ => WriteCommand::Remove(Remove {
+                key,
+                value: CacheObject::Null,
+                return_entry: false,
+                segment: c.segment,
+                metadata: None,
+                flags: c.flags,
+                value_matcher: ValueMatcher::MatchAlways,
+                invocation_id,
+                topology_id: c.topology_id,
+                internal_metadata: c.internal_metadata,
+            }),
+        })
     }
 
     /// `primaryReturnHandler`'s synchronous branch: `invokeCommandOnAll` with the matcher reset to
@@ -1388,7 +1433,9 @@ impl CacheEngine {
         }
         let key = cmd.key().expect("data write has a key").clone();
         // ComputeCommand.loadType() is OWNER: a backup that does not hold the entry yet (it is gaining the segment)
-        // asks an owner for it before it runs the function
+        // asks an owner for it before it runs the function. Only a Java primary owner sends it one. Java's backup asks
+        // even when an earlier write gave it the entry, and may be told what the function made of it; its own copy has
+        // every write numbered before this one, and only those.
         let loaded = if matches!(backup.operation, BackupOperation::Compute { .. }) && !dist.read_owners.contains(&me) && self.container.peek(&key).is_none() {
             Some(self.remote_get(&key, segment, true).await.map_err(Attempt::Fail)?.map(|v| (v.value, v.metadata)))
         } else {
