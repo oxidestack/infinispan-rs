@@ -237,3 +237,30 @@ async fn a_retried_removal_reaches_every_owner() {
         }
     }
 }
+
+// A split and its merge, with the default merge policy (none): the larger partition's topology wins, and the other
+// member rejoins with an empty container. Java keeps that member's entries (`docs/divergences.md`); here a key the
+// majority removed must not survive on it.
+#[tokio::test]
+async fn a_member_merged_back_drops_what_the_majority_removed() {
+    let c = ReplCluster::start(3, &[CACHE]).await;
+    for k in ["k1", "k2"] {
+        c.cache(0, CACHE).put(&s(k), &s("v")).await.unwrap();
+    }
+    c.nodes.install_view(&[0, 1], false);
+    c.nodes.install_view(&[2], false);
+    c.nodes.wait_for_no_rebalance(&[0, 1], CACHE, WAIT).await.expect("the majority settles");
+    c.nodes.wait_for_no_rebalance(&[2], CACHE, WAIT).await.expect("the minority settles");
+    c.wait_for_engines(WAIT).await;
+    c.cache(0, CACHE).remove(&s("k1")).await.unwrap();
+    // written where the majority does not see it
+    c.cache(2, CACHE).put(&s("minority"), &s("v")).await.unwrap();
+    c.nodes.install_view(&[0, 1, 2], true);
+    c.nodes.wait_for_no_rebalance(&[0, 1, 2], CACHE, WAIT).await.expect("the merge settles");
+    c.wait_for_engines(WAIT).await;
+
+    for node in [0, 1, 2] {
+        let held = ["k1", "k2", "minority"].map(|k| c.cache(node, CACHE).engine().local_get(&s(k)).is_some());
+        assert_eq!(held, [false, true, false], "node {node}");
+    }
+}
