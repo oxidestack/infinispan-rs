@@ -21,6 +21,8 @@ its section below.
 - A view member that is an `IpAddress` panicked the node that hashed it; it now hashes as in Java.
 - A joiner's capacity factor that is not finite, or factors whose sum is not, left the segment placement running for
   ever, as in Java; it is now an error.
+- The rebalance of a replicated cache's unbalanced hash with a member of zero capacity panicked (Java throws a
+  `NullPointerException` there).
 
 ## [0.1.0] - 2026-11-19
 
