@@ -759,6 +759,12 @@ impl CacheEngine {
 
     async fn apply_on_primary(self: &Arc<Self>, mut cmd: WriteCommand, origin_local: bool, dist: &Distribution) -> Result<Outcome, Attempt> {
         self.check_topology_at_start(cmd.flags(), cmd.topology_id(), dist.topology_id)?;
+        // `TriangleDistributionInterceptor.localPrimaryOwnerWrite` / `remotePrimaryOwnerWrite`: a Java originator
+        // retries with the flag alone and leaves the matcher to the primary owner. Without it a retried conditional
+        // remove that finds nothing would fail here and never reach a backup that missed the first attempt's removal.
+        if self.is_distributed() && cmd.has_any_flag(flags::COMMAND_RETRY) {
+            cmd.set_value_matcher(cmd.value_matcher().for_retry());
+        }
         let key = cmd.key().expect("data write has a key").clone();
         let _guard = if cmd.has_any_flag(flags::SKIP_LOCKING) {
             None

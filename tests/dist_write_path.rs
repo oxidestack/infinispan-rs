@@ -15,9 +15,10 @@ use infinispan::commands::metadata::{Expiry, Metadata};
 use infinispan::commands::object::{CacheObject, UserValue};
 use infinispan::commands::rpc::{CacheRpcCommand, CacheRpcPayload, ClusteredGet};
 use infinispan::commands::triangle::{AckResult, BackupOperation};
+use infinispan::commands::write::{CommandInvocationId, PutKeyValue, Remove, ValueMatcher, WriteCommand, flags};
 use infinispan::marshall::schema::{BiFunction, Schema};
 use infinispan::protostream::{self, Message, TagReader, TagWriter, TypeRef};
-use infinispan::topology::messages::Response;
+use infinispan::topology::messages::{Response, ResponseValue};
 use infinispan::topology::support::BoxFuture;
 use infinispan::topology::wire::ObjectInput;
 use tokio::sync::Semaphore;
@@ -812,4 +813,61 @@ async fn a_replace_that_reached_the_primary_that_died_answers_the_value_it_wrote
     let (c, k) = primary_dies_after_writing(Some("old")).await;
     assert_eq!(c.cache(2, CACHE).replace(&s(&k), &s("new")).await.unwrap(), Some(s("new")));
     assert_eq!(c.cache(1, CACHE).get(&s(&k)).await.unwrap(), Some(s("new")));
+}
+
+/// A retried write as a 15.0.19 originator sends it: `BaseStateTransferInterceptor` sets `COMMAND_RETRY` and leaves the
+/// matcher alone, and the primary owner takes the matcher for a retry (`TriangleDistributionInterceptor.
+/// remotePrimaryOwnerWrite`). The first attempt reached the backup, which is the primary owner now.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_java_originators_retry_is_matched_as_a_retry() {
+    let c = cluster().await;
+    let (primary, backup) = (c.cache(0, CACHE).engine().clone(), c.cache(1, CACHE).engine().clone());
+    let send = async |command: WriteCommand| {
+        let request = CacheRpcCommand::single(CACHE, command).to_bytes();
+        let answer = primary.handle_rpc_from(Some(&c.address(2)), &request).await.unwrap().expect("a response");
+        ObjectInput::new(&answer).read_response().unwrap()
+    };
+    let invocation_id = || CommandInvocationId::generate(c.address(2));
+    let topology_id = primary.topology_id().unwrap();
+    let yes = Response::Successful(Some(Box::new(ResponseValue::Boolean(true))));
+
+    // `remove(k, v)`: this primary applied it as a backup, the other owner did not
+    let key = s(&key_owned_by(&c, 0, 1, 0));
+    let segment = primary.segment_of(&key).unwrap();
+    c.cache(0, CACHE).put(&key, &s("v")).await.unwrap();
+    primary.container.remove(&key);
+    let remove = Remove {
+        key: key.clone(),
+        value: s("v"),
+        return_entry: false,
+        segment,
+        metadata: None,
+        flags: flags::COMMAND_RETRY,
+        value_matcher: ValueMatcher::MatchExpected,
+        invocation_id: invocation_id(),
+        topology_id,
+        internal_metadata: None,
+    };
+    assert_eq!(send(WriteCommand::Remove(remove)).await, yes);
+    eventually("the backup drops the entry", || backup.local_get(&key).is_none()).await;
+
+    // `putIfAbsent(k, v)`: what it finds is its own value
+    let key = s(&key_owned_by(&c, 0, 1, 1));
+    c.cache(0, CACHE).put(&key, &s("new")).await.unwrap();
+    backup.container.remove(&key);
+    let put = PutKeyValue {
+        key: key.clone(),
+        value: s("new"),
+        segment: primary.segment_of(&key).unwrap(),
+        metadata: None,
+        value_matcher: ValueMatcher::MatchExpected,
+        invocation_id: invocation_id(),
+        flags: flags::COMMAND_RETRY,
+        put_if_absent: true,
+        return_entry: false,
+        topology_id,
+        internal_metadata: None,
+    };
+    assert_eq!(send(WriteCommand::Put(put)).await, Response::Successful(None));
+    eventually("the backup gets the entry", || backup.local_get(&key) == Some(s("new"))).await;
 }
