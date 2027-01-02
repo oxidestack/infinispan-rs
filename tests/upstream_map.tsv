@@ -642,3 +642,7 @@ state_transfer_remove_race_layouts::two_owners_leave::replace	own	-	-
 state_transfer_remove_race_layouts::two_owners_leave::compute	own	-	-
 state_transfer_remove_race_layouts::two_owners_leave::compute_if_present	own	-	-
 state_transfer_remove_race_layouts::two_owners_leave::expiration	own	-	-
+state_transfer_remove_race_layouts::retried::repl_sync_remove	own	-	-
+state_transfer_remove_race_layouts::retried::repl_sync_compute_if_present	own	-	-
+state_transfer_remove_race_layouts::retried::dist_sync_remove	own	-	-
+state_transfer_remove_race_layouts::retried::dist_sync_compute_if_present	own	-	-

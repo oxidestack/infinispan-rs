@@ -780,7 +780,7 @@ impl CacheEngine {
             if replicate && dist.write_owners.len() > 1 {
                 self.broadcast_backup(&mut cmd).await?;
             }
-        } else if result.successful && !(origin_local && removes_nothing) {
+        } else if (result.non_existent && replicate) || (result.successful && !(origin_local && removes_nothing)) {
             // remotePrimaryOwnerWrite replicates a remove of nothing too: the originator, which may be a backup,
             // waits for the acks of every successful write
             let backups: Vec<Address> = dist.write_owners.iter().filter(|o| **o != dist.primary).cloned().collect();

@@ -9,11 +9,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use infinispan::cache::encoder_cache::Cache;
-use infinispan::cache::testing::ReplCluster;
+use infinispan::cache::testing::{Intercepted, ReplCluster, RpcInterceptor};
 use infinispan::cache::time_service::ControlledTimeService;
 use infinispan::cache::write_pipeline::{AfterApplyHook, CacheConfig, ExecuteHook};
 use infinispan::ch::address::Address;
 use infinispan::commands::object::{CacheObject, UserValue};
+use infinispan::commands::rpc::{CacheRpcCommand, CacheRpcPayload};
 use infinispan::commands::write::WriteCommand;
 use infinispan::marshall::schema::{BiFunction, Schema};
 use infinispan::protostream::{self, Message, TagReader, TagWriter, TypeRef};
@@ -250,3 +251,132 @@ races!(
     two_owners: Some(2), Change::Join;
     two_owners_leave: Some(2), Change::Leave
 );
+
+/// Reports what leaves the first member for the second or the joiner, and holds the first write to the second.
+struct HoldBackup {
+    primary: Address,
+    second: Address,
+    joiner: Address,
+    held: Arc<Gate>,
+    taken: AtomicBool,
+    joiner_applied: Arc<Gate>,
+}
+
+fn is_write(command: &CacheRpcCommand) -> bool {
+    matches!(&command.payload, CacheRpcPayload::BackupWrite(_) | CacheRpcPayload::Single(WriteCommand::Remove(_) | WriteCommand::Compute(_)))
+}
+
+impl RpcInterceptor for HoldBackup {
+    fn intercept(&self, from: &Address, to: &Address, command: &CacheRpcCommand) -> BoxFuture<'static, Intercepted> {
+        let hold = (*from == self.primary && *to == self.second && is_write(command) && !self.taken.swap(true, Ordering::SeqCst)).then(|| self.held.clone());
+        Box::pin(async move {
+            if let Some(gate) = hold {
+                gate.hold().await;
+            }
+            Intercepted::Deliver
+        })
+    }
+
+    fn after(&self, from: &Address, to: &Address, command: &CacheRpcCommand) -> BoxFuture<'static, ()> {
+        if *from == self.primary && *to == self.joiner && is_write(command) {
+            self.joiner_applied.arrived.send_replace(true);
+        }
+        Box::pin(async {})
+    }
+}
+
+/// The removal is applied by the joiner as a backup and refused by another backup, which is in a newer topology by then,
+/// so it is run again. The joiner has become the primary owner and holds nothing to remove; the members that refused
+/// the first attempt, or never committed it, still hold the entry, so the removal is sent to them all the same.
+async fn retried_on_a_new_primary(owners: Option<i32>, op: Op) {
+    let mut schema = Schema::default();
+    schema.bi_function::<Nothing>().unwrap();
+    let schema = Arc::new(schema);
+    let configure = move |c: CacheConfig| {
+        let c = CacheConfig { await_initial_transfer: false, ..c }.with_schema(schema.clone());
+        match owners {
+            Some(n) => c.distributed(n),
+            None => c,
+        }
+    };
+    let c = Arc::new(ReplCluster::start_with(2, &[CACHE], &configure).await);
+    let keys: Vec<CacheObject> = (0..256).map(|i| s(&format!("k{i}"))).collect();
+    for key in &keys {
+        c.cache(0, CACHE).put(key, &s("old")).await.unwrap();
+    }
+
+    // the state is held, so the rebalance stays in its first phase and the next consistent hash is known
+    let state = Arc::new(HoldState { gate: Gate::new(), segment: AtomicI32::new(-1) });
+    let joiner = c.add_started_node();
+    c.nodes.start_node(joiner).await;
+    c.start_cache_with_engine_hook(joiner, CACHE, configure(CacheConfig::new(CACHE)), state.clone()).await.expect("joined");
+    state.gate.arrived().await;
+    c.wait_for_engines(Duration::from_secs(20)).await;
+    let topology = c.nodes.cache_topology(0, CACHE).unwrap();
+    let (current, pending) = (topology.current_ch.unwrap(), topology.pending_ch.unwrap());
+    let engine = c.cache(0, CACHE).engine().clone();
+    let key = keys
+        .iter()
+        .find(|k| {
+            let segment = engine.segment_of(k).unwrap() as usize;
+            *current.locate_primary_owner_for_segment(segment) == c.address(0)
+                && *pending.locate_primary_owner_for_segment(segment) == c.address(joiner)
+                && pending.locate_owners_for_segment(segment).contains(&c.address(1))
+        })
+        .expect("a key whose primary moves to the joiner")
+        .clone();
+
+    let hold = Arc::new(HoldBackup {
+        primary: c.address(0),
+        second: c.address(1),
+        joiner: c.address(joiner),
+        held: Gate::new(),
+        taken: AtomicBool::new(false),
+        joiner_applied: Gate::new(),
+    });
+    c.set_interceptor(Some(hold.clone()));
+    // a DIST_SYNC write sends backups to nobody from an originator that is its primary: the joiner originates it
+    let originator = if owners.is_some() { joiner } else { 0 };
+    let (c2, k2) = (c.clone(), key.clone());
+    let running = tokio::spawn(async move {
+        let cache = c2.cache(originator, CACHE);
+        match op {
+            Op::Remove => _ = cache.remove(&k2).await.unwrap(),
+            Op::ComputeIfPresent => _ = cache.compute_if_present(&k2, UserValue::of(&Nothing).unwrap()).await.unwrap(),
+            _ => unreachable!(),
+        }
+    });
+    hold.held.arrived().await;
+    hold.joiner_applied.arrived().await;
+    state.gate.open();
+    c.nodes.wait_for_no_rebalance(&[0, 1, joiner], CACHE, Duration::from_secs(20)).await.unwrap();
+    c.wait_for_engines(Duration::from_secs(20)).await;
+    hold.held.open();
+    running.await.unwrap();
+
+    for node in [0, 1, joiner] {
+        let engine = c.cache(node, CACHE).engine().clone();
+        eventually("the removed entry is gone from every node", || engine.container.peek_including_expired(&key).is_none()).await;
+    }
+}
+
+mod retried {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn repl_sync_remove() {
+        retried_on_a_new_primary(None, Op::Remove).await;
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn repl_sync_compute_if_present() {
+        retried_on_a_new_primary(None, Op::ComputeIfPresent).await;
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dist_sync_remove() {
+        retried_on_a_new_primary(Some(2), Op::Remove).await;
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dist_sync_compute_if_present() {
+        retried_on_a_new_primary(Some(2), Op::ComputeIfPresent).await;
+    }
+}
