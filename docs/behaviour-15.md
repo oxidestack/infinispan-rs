@@ -68,7 +68,9 @@ delaying the state response, and asserts the same. The other changes to ported c
 | a function may return any marshallable object | a value of the cache: a primitive or a user object; an `Address` or another internal type is not read |
 | an answer with a type the submitter's schema lacks is not delivered, and the request times out | it reaches the consumer as the user object's bytes |
 | a `TransportConfiguration` gives a node its site, rack and machine | other members' are read from their addresses; `ClusterNode` gives its own none, so `filter_targets_by_policy` fails on it |
-| the blocking executor's queue bounds what waits to run | the runtime's blocking threads run commands, and what waits for one is not bounded |
+| a `ReplicableManagerFunctionCommand` runs on the thread that delivered it; a `ReplicableRunnableCommand` goes to the blocking executor | both run on the runtime's blocking threads, under the blocking executor's bounds (`CacheManager::set_blocking_pool`) |
+| when the blocking executor's threads and queue are full, the delivering thread runs the command itself (`BlockingRejectedExecutionHandler`), which slows delivery down | the command is refused with `CacheBackpressureFullException`, what that handler throws to a thread that may not block: the thread that reads from jgroups runs no command and waits for none |
+| the submitter's own command takes the same executor | it runs on a blocking thread outside the bounds |
 
 ## A cluster with Java members
 
@@ -84,3 +86,12 @@ fields), a runnable, and functions that answer, fail and are unknown to a member
 |---|---|---|
 | `commands/write/RemoveCommand.shouldReplicate`: a removal that finds nothing on the primary owner is not sent to the backups, a retried one (and a retried `computeIfPresent`) neither | a retried one is sent (`cache::write_pipeline`, `apply_on_primary`) | the new primary owner of a retried removal may have applied the first attempt as a backup, and another owner may not: not sent, that owner keeps the removed entry. The frames are the ones any removal uses |
 | `container/impl/DefaultSegmentedDataContainer.removeSegments` drops segments only in a distributed cache, so a replicated cache's member that a merge left out of the topology rejoins with its entries and receives the others' over them | it empties its container before it rejoins (`cache::write_pipeline`, `remove_segments_not`), so it ends with what the preferred partition holds | under the default merge policy (none) Java keeps on that member an entry the others removed during the split, a session that was logged out among them. The price is that an entry written only in the other partition is lost there too, where Java keeps it on that one member |
+
+## Received messages
+
+Java handles a message on the JGroups thread that delivers it, so a member that falls behind delays its senders
+through that thread pool and flow control. Here the transport puts what it receives on a channel for the task that
+routes it, and that channel has no bound: a bound would make the thread that reads from jgroups wait, or drop a
+message already acknowledged. The routing task runs no command itself, it only decodes and starts them, so the
+channel holds what that task has not reached yet. Of what it starts, the cluster executor's operations are bounded as
+above; cache and topology commands are tasks of the runtime without a bound.

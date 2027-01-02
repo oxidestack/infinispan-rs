@@ -12,7 +12,10 @@ pub mod commands;
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, PoisonError};
+
+use tokio::sync::Semaphore;
 
 use crate::ch::address::Address;
 use crate::marshall::schema::Schema;
@@ -28,6 +31,23 @@ pub struct CacheManager {
     address: Option<Address>,
     schema: Arc<Schema>,
     components: Mutex<Components>,
+    blocking: Mutex<BlockingPool>,
+}
+
+/// The bounds of the blocking executor, for what the cluster sends: the runtime's blocking threads run it, and have
+/// no bound on what waits for one.
+#[derive(Clone)]
+struct BlockingPool {
+    /// Running and waiting.
+    admitted: Arc<Semaphore>,
+    running: Arc<Semaphore>,
+}
+
+impl BlockingPool {
+    fn new(max_threads: usize, queue_length: usize) -> Self {
+        let permits = |n: usize| Arc::new(Semaphore::new(n.min(Semaphore::MAX_PERMITS)));
+        Self { admitted: permits(max_threads.saturating_add(queue_length)), running: permits(max_threads) }
+    }
 }
 
 impl fmt::Debug for CacheManager {
@@ -39,7 +59,21 @@ impl fmt::Debug for CacheManager {
 impl CacheManager {
     /// A manager at `address` (`None` when it is not clustered) whose types are `schema`'s.
     pub fn new(address: Option<Address>, schema: Arc<Schema>) -> Arc<Self> {
-        Arc::new(Self { address, schema, components: Mutex::default() })
+        // `KnownComponentNames`: the blocking executor's default threads and queue
+        let blocking = Mutex::new(BlockingPool::new(150, 5_000));
+        Arc::new(Self { address, schema, components: Mutex::default(), blocking })
+    }
+
+    /// `GlobalConfiguration.blockingThreadPool()`: how many commands received from the cluster run at a time and
+    /// how many wait for a thread, Infinispan's `max-threads` and `queue-length`, 150 and 5000 unless set. A command
+    /// past both is answered with a `CacheBackpressureFullException`. Commands already received keep the bounds they
+    /// came under.
+    pub fn set_blocking_pool(&self, max_threads: NonZeroUsize, queue_length: usize) {
+        *self.blocking.lock().unwrap_or_else(PoisonError::into_inner) = BlockingPool::new(max_threads.get(), queue_length);
+    }
+
+    fn blocking_pool(&self) -> BlockingPool {
+        self.blocking.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// `getAddress()`: `None` when the manager is not clustered.
