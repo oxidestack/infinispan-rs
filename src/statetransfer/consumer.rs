@@ -185,8 +185,11 @@ impl StateConsumer {
         }
 
         // Ensures writes to the data container use the right consistent hash
-        *self.cache_topology.lock().unwrap() = Some(topology.clone());
-        self.distribution.set_cache_topology(topology.clone());
+        {
+            let _exclusive = self.lock.exclusive_topology_lock();
+            *self.cache_topology.lock().unwrap() = Some(topology.clone());
+            self.distribution.set_cache_topology(topology.clone());
+        }
         self.lock.notify_topology_installed(topology.topology_id);
 
         self.env.members_changed(new_write_ch.members());

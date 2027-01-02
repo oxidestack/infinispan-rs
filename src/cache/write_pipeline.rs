@@ -1057,7 +1057,7 @@ impl CacheEngine {
             Mutation::Put { key, value, metadata, segment, existed, old, old_metadata, flags } => {
                 // CommitManager.commit: a normal commit during state transfer is remembered so a later
                 // state transfer entry for the key is dropped
-                let applied = self.commit_manager.commit(&key_bytes(&key), op(flags), segment, || self.container.put(key.clone(), value.clone(), metadata, segment));
+                let applied = self.commit_if_owner(&key, op(flags), segment, flags, || self.container.put(key.clone(), value.clone(), metadata, segment));
                 if applied && fire(flags) {
                     let info = CommandInfo { flags, segment: Some(segment) };
                     let r = if existed {
@@ -1070,7 +1070,7 @@ impl CacheEngine {
             }
             Mutation::Remove { key, removed, removed_metadata, expired, flags } => {
                 let segment = self.segment_of(&key).unwrap_or(-1);
-                let applied = self.commit_manager.commit(&key_bytes(&key), op(flags), segment, || {
+                let applied = self.commit_if_owner(&key, op(flags), segment, flags, || {
                     self.container.remove(&key);
                 });
                 if applied && fire(flags) {
@@ -1086,7 +1086,7 @@ impl CacheEngine {
             Mutation::Absent { key, flags } => {
                 let segment = self.segment_of(&key).unwrap_or(-1);
                 // nothing to notify, but the state may have put the entry since the command looked it up
-                self.commit_manager.commit(&key_bytes(&key), op(flags), segment, || {
+                self.commit_if_owner(&key, op(flags), segment, flags, || {
                     self.container.remove(&key);
                 });
             }
@@ -1105,6 +1105,21 @@ impl CacheEngine {
             }
         }
         self.flush_evictions();
+    }
+
+    /// `DistributionLogic.commitSingleEntry`: runs `apply` if this node is a write owner of `segment` at that moment, and
+    /// tells whether it did. A write that outlived its node's ownership is dropped: the segment's entries may be
+    /// removed already, and nothing would remove this one.
+    fn commit_if_owner(&self, key: &CacheObject, op: CommitFlag, segment: i32, f: i64, apply: impl FnOnce()) -> bool {
+        let state_transfer = self.state_transfer.get();
+        let _shared = state_transfer.map(|m| m.lock.shared_topology_lock());
+        if f & flags::SKIP_OWNERSHIP_CHECK == 0
+            && let Ok(topology) = self.current_topology()
+            && self.distribution(&topology, segment).is_ok_and(|d| !d.write_owners.contains(&self.address()))
+        {
+            return false;
+        }
+        self.commit_manager.commit(&key_bytes(key), op, segment, apply)
     }
 
     /// `EvictionManagerImpl.onEntryEviction` (`eviction/impl/EvictionManagerImpl.java:40`): the entries the
