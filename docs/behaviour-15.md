@@ -78,7 +78,9 @@ delaying the state response, and asserts the same. The other changes to ported c
 Infinispan 15.0.19.Final nodes on a `REPL_SYNC` cache: writes of each are read on all, members of both kinds join,
 leave and are killed, coordinators included, and after every step all report one stable topology and hold every entry.
 Each member also submits to the cluster executor: Keycloak's certificate reload notification (its type id and no
-fields), a runnable, and functions that answer, fail and are unknown to a member.
+fields), a runnable, and functions that answer, fail and are unknown to a member. A Java member is refused by this
+crate's node while its blocking executor is full, and reads the `CacheBackpressureFullException`. In a second cluster
+every member has a site, rack and machine, and each kind selects the other by every `ClusterExecutionPolicy`.
 
 ## Where the port differs from Java
 

@@ -2,11 +2,15 @@ package gen;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.util.Arrays;
 import java.util.Queue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.infinispan.Cache;
 import org.infinispan.configuration.cache.CacheMode;
@@ -15,12 +19,15 @@ import org.infinispan.configuration.global.GlobalConfigurationBuilder;
 import org.infinispan.context.Flag;
 import org.infinispan.factories.GlobalComponentRegistry;
 import org.infinispan.manager.DefaultCacheManager;
+import org.infinispan.manager.ClusterExecutionPolicy;
+import org.infinispan.manager.ClusterExecutor;
 import org.infinispan.manager.EmbeddedCacheManager;
 import org.infinispan.topology.CacheTopology;
 
 /**
- * One Infinispan 15.0.19.Final member of the mixed cluster: {@code ClusterMember <stack file> <cluster> <name>},
- * a REPL_SYNC cache "repl" with the schema of {@link AppTypes} and the ProtoStream user marshaller. It prints
+ * One Infinispan 15.0.19.Final member of the mixed cluster:
+ * {@code ClusterMember <stack file> <cluster> <name> [<site> <rack> <machine>]}, a REPL_SYNC cache "repl" with the
+ * schema of {@link AppTypes} and the ProtoStream user marshaller. It prints
  * {@code JOINED} once the cache is started and then answers one line per command on stdin (cluster.py names them).
  * The Rust member, examples/cluster_node.rs, speaks the same lines.
  */
@@ -30,6 +37,7 @@ public class ClusterMember {
     public static void main(String[] args) throws Exception {
         GlobalConfigurationBuilder g = GlobalConfigurationBuilder.defaultClusteredBuilder();
         g.transport().clusterName(args[1]).nodeName(args[2]).addProperty("configurationFile", args[0]);
+        if (args.length > 3) g.transport().siteId(args[3]).rackId(args[4]).machineId(args[5]);
         g.serialization().addContextInitializer(new AppSchemaImpl());
         DefaultCacheManager cm = new DefaultCacheManager(g.build());
         ConfigurationBuilder c = new ConfigurationBuilder();
@@ -78,14 +86,25 @@ public class ClusterMember {
                         say("TOPOLOGY " + t.getTopologyId() + " " + t.getPhase() + " " + t.getMembers().size() + " "
                                 + t.getCurrentCH().getRoutingTableAsString().hashCode());
                     }
-                    case "reload" -> say("OK " + collect(cm, new AppTypes.ReloadCertificate()));
+                    case "reload" -> say("OK " + collect(cm.executor(), new AppTypes.ReloadCertificate()));
                     case "record" -> {
                         cm.executor().submit(new AppTypes.Record(p[1])).get(30, TimeUnit.SECONDS);
                         say("OK");
                     }
-                    case "seen" -> say("OK " + collect(cm, new AppTypes.Seen()));
-                    case "fail" -> say("OK " + collect(cm, new AppTypes.Fail(p[1])));
-                    case "alienfn" -> say("OK " + collect(cm, new AppTypes.Alien()));
+                    case "seen" -> say("OK " + collect(cm.executor(), new AppTypes.Seen()));
+                    case "fail" -> say("OK " + collect(cm.executor(), new AppTypes.Fail(p[1])));
+                    case "alienfn" -> say("OK " + collect(cm.executor(), new AppTypes.Alien()));
+                    case "burst" -> {
+                        // two runnables for one member at once, which it holds for as long as it runs one
+                        ClusterExecutor there = cm.executor().filterTargets(a -> a.toString().startsWith(p[1]));
+                        CompletableFuture<Void> first = there.submit(new AppTypes.Record("hold"));
+                        CompletableFuture<Void> second = there.submit(new AppTypes.Record("hold"));
+                        say("OK " + Stream.of(first, second).map(ClusterMember::outcome).sorted().collect(Collectors.joining(";")));
+                    }
+                    case "where" -> {
+                        String seen = collect(cm.executor().filterTargets(ClusterExecutionPolicy.valueOf(p[1])), new AppTypes.Seen());
+                        say("OK " + Arrays.stream(seen.split(";")).map(s -> s.split("=")[0]).collect(Collectors.joining(";")));
+                    }
                     case "leave" -> {
                         cm.stop();
                         say("LEFT");
@@ -101,14 +120,26 @@ public class ClusterMember {
     }
 
     /** Submits {@code function} to every member and joins, sorted, what each answered or failed with. */
-    static <V> String collect(DefaultCacheManager cm, Function<? super EmbeddedCacheManager, V> function) throws Exception {
+    static <V> String collect(ClusterExecutor executor, Function<? super EmbeddedCacheManager, V> function) throws Exception {
         Queue<String> answers = new ConcurrentLinkedQueue<>();
-        cm.executor().submitConsumer(function, (address, value, t) -> {
+        executor.submitConsumer(function, (address, value, t) -> {
             if (t == null) answers.add(String.valueOf(value));
             else if (String.valueOf(t.getMessage()).contains("Unknown type id")) answers.add("unknown:" + unknownTypeId(t));
             else answers.add(t.getClass().getSimpleName() + ":" + t.getMessage());
         }).get(30, TimeUnit.SECONDS);
         return answers.stream().sorted().collect(Collectors.joining(";"));
+    }
+
+    /** How a submission ended: {@code ran}, or the class of what it failed with. */
+    static String outcome(CompletableFuture<Void> submission) {
+        try {
+            submission.get(30, TimeUnit.SECONDS);
+            return "ran";
+        } catch (ExecutionException e) {
+            return e.getCause().getClass().getSimpleName();
+        } catch (Exception e) {
+            return e.toString();
+        }
     }
 
     /** The type id an "Unknown type id" refusal names, wherever in {@code e}'s causes it is; else {@code e}. */

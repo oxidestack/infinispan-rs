@@ -1,8 +1,9 @@
-//! The Rust member of the mixed cluster: `cluster_node <stack file> <cluster> <name>`, a REPL_SYNC cache "repl" with
-//! the schema of upstream-tools/topology-vectors' AppTypes. It speaks the lines of upstream-tools/cluster's
-//! ClusterMember.java; upstream-tools/cluster/cluster.py drives both.
+//! The Rust member of the mixed cluster: `cluster_node <stack file> <cluster> <name> [<site> <rack> <machine>]`, a
+//! REPL_SYNC cache "repl" with the schema of upstream-tools/topology-vectors' AppTypes. It speaks the lines of
+//! upstream-tools/cluster's ClusterMember.java; upstream-tools/cluster/cluster.py drives both.
 
 use std::io::BufRead;
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -10,11 +11,12 @@ use infinispan::cache::cluster_node::ClusterNode;
 use infinispan::cache::encoder_cache::Cache;
 use infinispan::cache::write_pipeline::CacheConfig;
 use infinispan::commands::object::{CacheObject, UserValue};
-use infinispan::manager::CacheManager;
+use infinispan::manager::{CacheManager, ClusterExecutionPolicy, ClusterExecutor};
 use infinispan::marshall::primitives::PrimitiveValue;
 use infinispan::marshall::schema::{BiFunction, JavaHashCode, ManagerFunction, Runnable, Schema};
 use infinispan::topology::messages::{ExceptionKind, Throwable};
 use infinispan::protostream::{self, Message, TagReader, TagWriter, TypeRef};
+use infinispan::remoting::transport::TransportTopology;
 use infinispan::topology::transport::TopologyTransport;
 
 /// The messages of `AppTypes` that hold one string in field 1.
@@ -168,7 +170,11 @@ one_string_message!(Fail, 100012);
 
 impl Runnable for Record {
     fn run(&self, manager: &CacheManager) -> Result<(), Throwable> {
-        ran(manager, &self.0);
+        match self.0.as_str() {
+            // keeps its blocking thread long enough for the next command to find the executor full
+            "hold" => std::thread::sleep(Duration::from_secs(3)),
+            text => ran(manager, text),
+        }
         Ok(())
     }
 }
@@ -199,10 +205,10 @@ fn describe(answer: Result<CacheObject, Throwable>) -> String {
 }
 
 /// Submits `function` to every member and joins, sorted, what each answered or failed with.
-async fn collect<F: Message + ManagerFunction + 'static>(node: &ClusterNode, function: F) -> Result<String, Throwable> {
+async fn collect<F: Message + ManagerFunction + 'static>(executor: &ClusterExecutor, function: F) -> Result<String, Throwable> {
     let answers = Arc::new(Mutex::new(Vec::new()));
     let into = answers.clone();
-    node.executor()
+    executor
         .submit_consumer(function, move |_, answer| {
             into.lock().unwrap().push(describe(answer));
             Ok(())
@@ -215,6 +221,20 @@ async fn collect<F: Message + ManagerFunction + 'static>(node: &ClusterNode, fun
 
 fn thrown(t: Throwable) -> String {
     format!("{:?} {}", t.kind, t.message.unwrap_or_default())
+}
+
+/// Java's name of a `ClusterExecutionPolicy`.
+fn parse_policy(name: &str) -> Result<ClusterExecutionPolicy, String> {
+    use ClusterExecutionPolicy::*;
+    Ok(match name {
+        "SAME_MACHINE" => SameMachine,
+        "DIFFERENT_MACHINE" => DifferentMachine,
+        "SAME_RACK" => SameRack,
+        "DIFFERENT_RACK" => DifferentRack,
+        "SAME_SITE" => SameSite,
+        "DIFFERENT_SITE" => DifferentSite,
+        _ => return Err(format!("unknown policy {name}")),
+    })
 }
 
 /// A key written as `@id` is the registered message Key, any other a string.
@@ -300,14 +320,24 @@ async fn answer(node: &ClusterNode, cache: &Cache, p: &[&str]) -> Result<String,
             let bad = (0..n.parse::<usize>()?).filter(|i| name(local(&format!("{prefix}{i}"))) != format!("v{i}")).count();
             format!("BAD {bad}")
         }
-        ["reload"] => format!("OK {}", collect(node, ReloadCertificate).await.map_err(thrown)?),
+        ["reload"] => format!("OK {}", collect(&node.executor(), ReloadCertificate).await.map_err(thrown)?),
         ["record", text] => {
             node.executor().submit(Record(text.into())).await.map_err(thrown)?;
             "OK".into()
         }
-        ["seen"] => format!("OK {}", collect(node, Report).await.map_err(thrown)?),
-        ["fail", message] => format!("OK {}", collect(node, Fail(message.into())).await.map_err(thrown)?),
-        ["alienfn"] => format!("OK {}", collect(node, Alien).await.map_err(thrown)?),
+        ["seen"] => format!("OK {}", collect(&node.executor(), Report).await.map_err(thrown)?),
+        ["fail", message] => format!("OK {}", collect(&node.executor(), Fail(message.into())).await.map_err(thrown)?),
+        ["alienfn"] => format!("OK {}", collect(&node.executor(), Alien).await.map_err(thrown)?),
+        ["pool", threads, queue] => {
+            node.manager().set_blocking_pool(threads.parse::<NonZeroUsize>()?, queue.parse()?);
+            "OK".into()
+        }
+        ["where", policy] => {
+            let there = node.executor().filter_targets_by_policy(parse_policy(policy)?).map_err(thrown)?;
+            let seen = collect(&there, Report).await.map_err(thrown)?;
+            let names: Vec<&str> = seen.split(';').map(|s| s.split('=').next().unwrap_or_default()).collect();
+            format!("OK {}", names.join(";"))
+        }
         ["size"] => format!("SIZE {}", cache.size()),
         ["view"] => format!("VIEW {}", node.transport.members().len()),
         ["topology"] => {
@@ -325,7 +355,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     log::set_logger(&Stderr).map_err(|e| e.to_string())?;
     log::set_max_level(log::LevelFilter::Info);
     let args: Vec<String> = std::env::args().collect();
-    let [_, stack, cluster, name_of_node] = &args[..] else { return Err("cluster_node <stack file> <cluster> <name>".into()) };
+    let [_, stack, cluster, name_of_node, location @ ..] = &args[..] else {
+        return Err("cluster_node <stack file> <cluster> <name> [<site> <rack> <machine>]".into());
+    };
+    let topology = match location {
+        [] => TransportTopology::default(),
+        [site, rack, machine] => TransportTopology { site: Some(site.clone()), rack: Some(rack.clone()), machine: Some(machine.clone()) },
+        _ => return Err("a node is at a site, rack and machine, or nowhere".into()),
+    };
 
     let mut schema = Schema::default();
     schema.comparable::<Item>()?;
@@ -337,7 +374,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     schema.runnable::<Record>()?;
     let schema = Arc::new(schema);
     let stack = std::fs::read_to_string(stack)?;
-    let node = ClusterNode::start_with_schema(&stack, cluster, Duration::from_secs(60), schema.clone()).await?;
+    let node = ClusterNode::start_with_topology(&stack, cluster, Duration::from_secs(60), schema.clone(), &topology).await?;
     node.manager().register_component(Arc::new(Seen { name: name_of_node.clone(), ran: Mutex::default() }));
     let mut config = CacheConfig::new("repl").with_schema(schema);
     config.remote_timeout = Duration::from_secs(30);
