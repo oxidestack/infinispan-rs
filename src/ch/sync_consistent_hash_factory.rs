@@ -1,5 +1,6 @@
-//! Port of `SyncConsistentHashFactory` (core 14.0.35.Final,
-//! `distribution/ch/impl/SyncConsistentHashFactory.java`) and its `Builder`.
+//! `SyncConsistentHashFactory` (core 15.0.19.Final,
+//! `distribution/ch/impl/SyncConsistentHashFactory.java`) and its `Builder`, which
+//! `TopologyAwareSyncConsistentHashFactory` extends (the overrides are in [`super::topology_info`]).
 //!
 //! The segment placement must match Java bit for bit, so the details that look accidental are kept:
 //! `float` arithmetic in `computeExpectedSegments`/`nodeSegmentDistance`, `PriorityQueue` heap
@@ -9,12 +10,12 @@
 
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
 
 use super::address::{Address, CapacityFactors};
 use super::default_consistent_hash::DefaultConsistentHash;
 use super::java_util::{PriorityQueue, binary_search_long};
 use super::murmur_hash3::murmur_hash3_x64_64_longs;
+use super::topology_info::Placement;
 
 #[derive(Clone, Copy)]
 struct SegmentInfo {
@@ -30,6 +31,9 @@ fn segment_info_cmp(a: &SegmentInfo, b: &SegmentInfo) -> Ordering {
 
 /// `SyncConsistentHashFactory.checkCapacityFactors` (`:68-80`).
 pub fn check_capacity_factors(members: &[Address], capacity_factors: Option<&CapacityFactors>) -> Result<(), String> {
+    if members.is_empty() {
+        return Err("Can't construct a consistent hash without any members".into());
+    }
     if let Some(cf) = capacity_factors {
         let mut total = 0f32;
         for node in members {
@@ -60,14 +64,26 @@ pub fn create(
     capacity_factors: Option<&CapacityFactors>,
 ) -> Result<DefaultConsistentHash, String> {
     check_capacity_factors(members, capacity_factors)?;
-    let mut builder = Builder::new(num_owners, num_segments, members, capacity_factors);
-    builder.populate_owners();
-    Ok(DefaultConsistentHash::new(num_owners, num_segments, members, capacity_factors, builder.segment_owners))
+    let builder = Builder::new(num_owners, num_segments, members, capacity_factors);
+    Ok(builder.build(num_owners, members, capacity_factors))
 }
+
+/// How a subclass of the factory creates a hash; `updateMembers` and `rebalance` call it.
+pub(crate) type Create =
+    fn(i32, i32, &[Address], Option<&CapacityFactors>) -> Result<DefaultConsistentHash, String>;
 
 /// `SyncConsistentHashFactory.updateMembers` (`:84-122`). Returns a clone of `base` when nothing
 /// changes (Java returns the same instance).
 pub fn update_members(
+    base: &DefaultConsistentHash,
+    new_members: &[Address],
+    actual_capacity_factors: Option<&CapacityFactors>,
+) -> Result<DefaultConsistentHash, String> {
+    update_members_with(create, base, new_members, actual_capacity_factors)
+}
+
+pub(crate) fn update_members_with(
+    create: Create,
     base: &DefaultConsistentHash,
     new_members: &[Address],
     actual_capacity_factors: Option<&CapacityFactors>,
@@ -85,39 +101,48 @@ pub fn update_members(
 
     let num_segments = base.num_segments();
     let num_owners = base.num_owners();
-    let leavers: HashSet<&Address> = base.members().iter().filter(|m| !new_members.contains(m)).collect();
+    // Each base member's index among the new members; `None` for a leaver.
+    let kept: Vec<Option<u32>> =
+        base.members().iter().map(|m| new_members.iter().position(|n| n == m).map(|i| i as u32)).collect();
 
     let mut rebalanced: Option<DefaultConsistentHash> = None;
-    let mut new_segment_owners: Vec<Vec<Address>> = Vec::with_capacity(num_segments);
+    let mut segment_owners: Vec<Vec<u32>> = Vec::with_capacity(num_segments);
     for s in 0..num_segments {
-        let owners: Vec<Address> =
-            base.locate_owners_for_segment(s).iter().filter(|o| !leavers.contains(o)).cloned().collect();
-        if !owners.is_empty() {
-            new_segment_owners.push(owners);
-        } else {
+        let mut owners: Vec<u32> =
+            base.locate_owners_for_segment(s).indices().iter().filter_map(|&i| kept[i as usize]).collect();
+        if owners.is_empty() {
             if rebalanced.is_none() {
                 rebalanced = Some(create(num_owners, num_segments as i32, new_members, actual_capacity_factors)?);
             }
-            new_segment_owners.push(rebalanced.as_ref().unwrap().locate_owners_for_segment(s).to_vec());
+            // The rebalanced hash has `new_members` as its members, so its indices are ours.
+            owners = rebalanced.as_ref().expect("just set").locate_owners_for_segment(s).indices().to_vec();
         }
+        segment_owners.push(owners);
     }
-    Ok(DefaultConsistentHash::new(
-        num_owners,
-        num_segments as i32,
-        new_members,
-        actual_capacity_factors,
-        new_segment_owners,
-    ))
+    let cf = actual_capacity_factors
+        .map(|c| new_members.iter().map(|a| c.get(a).expect("checked above")).collect());
+    Ok(DefaultConsistentHash::from_indices(num_owners, new_members.into(), cf, segment_owners.into_iter()))
 }
 
 /// `SyncConsistentHashFactory.rebalance` (`:124-134`).
 pub fn rebalance(base: &DefaultConsistentHash) -> Result<DefaultConsistentHash, String> {
+    rebalance_with(create, base)
+}
+
+pub(crate) fn rebalance_with(create: Create, base: &DefaultConsistentHash) -> Result<DefaultConsistentHash, String> {
     let cf = base.capacity_factors();
     let rebalanced = create(base.num_owners(), base.num_segments() as i32, base.members(), cf.as_ref())?;
     if &rebalanced == base { Ok(base.clone()) } else { Ok(rebalanced) }
 }
 
-struct Builder {
+/// `SyncConsistentHashFactory.union` (`:136-139`).
+pub fn union(a: &DefaultConsistentHash, b: &DefaultConsistentHash) -> Result<DefaultConsistentHash, String> {
+    a.union(b)
+}
+
+pub(crate) struct Builder {
+    /// The topology-aware overrides, when this is `TopologyAwareSyncConsistentHashFactory.Builder`.
+    placement: Option<Placement>,
     num_segments: usize,
     segment_owners: Vec<Vec<Address>>,
     owner_indices: Vec<Vec<i32>>,
@@ -138,7 +163,32 @@ struct Builder {
 }
 
 impl Builder {
-    fn new(num_owners: i32, num_segments: i32, members: &[Address], capacity_factors: Option<&CapacityFactors>) -> Self {
+    /// `populateOwners` and the `DefaultConsistentHash` over `members`.
+    pub(crate) fn build(
+        mut self,
+        num_owners: i32,
+        members: &[Address],
+        capacity_factors: Option<&CapacityFactors>,
+    ) -> DefaultConsistentHash {
+        self.populate_owners();
+        DefaultConsistentHash::new(num_owners, self.num_segments as i32, members, capacity_factors, self.segment_owners)
+    }
+
+    /// Turns this into the topology-aware builder.
+    pub(crate) fn set_placement(&mut self, placement: Placement) {
+        self.placement = Some(placement);
+    }
+
+    /// The members that take segments, in the order node indices refer to.
+    pub(crate) fn sorted_members(&self) -> &[Address] {
+        &self.sorted_members
+    }
+
+    pub(crate) fn actual_num_owners(&self) -> usize {
+        self.actual_num_owners
+    }
+
+    pub(crate) fn new(num_owners: i32, num_segments: i32, members: &[Address], capacity_factors: Option<&CapacityFactors>) -> Self {
         let sorted_members = sort_members_by_capacity(members, capacity_factors);
         let sorted_capacity_factors: Vec<f32> = sorted_members
             .iter()
@@ -176,6 +226,7 @@ impl Builder {
             .collect();
 
         Builder {
+            placement: None,
             num_segments: num_segments_us,
             segment_owners,
             owner_indices,
@@ -196,6 +247,14 @@ impl Builder {
     }
 
     fn compute_expected_segments(&self, expected_owners: i32, total_capacity: f32, iteration: i32) -> Vec<i32> {
+        if let Some(p) = &self.placement {
+            let average_segments = self.num_segments as f32 * expected_owners as f32 / self.num_nodes as f32;
+            return p
+                .expected_owned(self.num_segments as i32, expected_owners)
+                .iter()
+                .map(|&ideal| fudge_expected_segments(ideal, average_segments, iteration))
+                .collect();
+        }
         let mut expected = vec![0i32; self.num_nodes];
         let mut remaining_capacity = total_capacity;
         let mut remaining_copies = expected_owners * self.num_segments as i32;
@@ -370,6 +429,9 @@ impl Builder {
         debug_assert_eq!(self.segment_owners[segment].len(), owner_position);
         self.segment_owners[segment].push(self.sorted_members[node_index].clone());
         self.owner_indices[segment][owner_position] = node_index as i32;
+        if let Some(p) = &mut self.placement {
+            p.assigned(segment, owner_position, node_index);
+        }
         // stats.incOwned(nodeIndex, ownerPosition == 0)
         self.owned[node_index] += 1;
         self.sum_owned += 1;
@@ -380,12 +442,15 @@ impl Builder {
     }
 
     fn node_can_own_segment(&self, segment: usize, owner_position: usize, node_index: usize) -> bool {
+        if let Some(can) = self.placement.as_ref().and_then(|p| p.can_own(segment, owner_position, node_index)) {
+            return can;
+        }
         !self.owner_indices[segment][..owner_position].contains(&(node_index as i32))
     }
 }
 
-/// `fudgeExpectedSegments` (`:233-242`).
-fn fudge_expected_segments(ideal_owned_segments: f32, average_segments: f32, iteration: i32) -> i32 {
+/// `Builder.fudgeExpectedSegments` (`:233-242`).
+pub fn fudge_expected_segments(ideal_owned_segments: f32, average_segments: f32, iteration: i32) -> i32 {
     let step = f32::max(f32::min(average_segments * 0.05, ideal_owned_segments * 0.15), 1.0);
     i32::max((ideal_owned_segments + (iteration as f32 - 2.5) * step) as i32, 0)
 }

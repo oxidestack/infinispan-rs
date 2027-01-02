@@ -72,8 +72,8 @@ fn rebalance_start(f: &Fixture, id: i32, rebalance_id: i32) {
 /// `assertRebalanceStart`: every segment this node gained is in flight.
 async fn assert_rebalance_start(f: &Fixture) {
     let me = &f.members[3];
-    let old: BTreeSet<usize> = f.ch2.as_replicated().segments_for_owner(me).into_iter().collect();
-    let new: BTreeSet<usize> = f.ch23.as_replicated().segments_for_owner(me).into_iter().collect();
+    let old: BTreeSet<usize> = f.ch2.segments_for_owner(me).into_iter().collect();
+    let new: BTreeSet<usize> = f.ch23.segments_for_owner(me).into_iter().collect();
     let added: BTreeSet<usize> = new.difference(&old).copied().collect();
     assert_eq!(added.len(), NUM_SEGMENTS as usize, "the joiner gains every segment");
     assert!(f.consumer.has_active_transfers());

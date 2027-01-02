@@ -37,6 +37,14 @@ Infinispan 15.0.19.Final 与 ProtoStream 5.0.14.Final 的移植。它在 `v15` �
 - 按路径构建的检出需要把 jgroups 的 `v5.3` 分支（`0.2.x` 版本线）放在 `../jgroups-rs`。
 - `0.1` 节点组成的集群不能逐个节点升级到 `0.2`：Infinispan 15 和 JGroups 5.3 改变了线路格式。请计划重启整个集群，并且在移植
   完成之前，不要指望 Java 14.0.35 或 15.0.19 节点能加入本分支的节点。
+- `ConsistentHash` 新增了 `Distributed` 变体，`ConsistentHash::as_replicated` 现在返回 `Option`：请对哈希做模式匹配，
+  或调用 `ConsistentHash` 为两种哈希提供的方法。`ConsistentHashFactoryKind` 新增了 `TopologyAwareSync` 和 `Default`，
+  `DefaultConsistentHash::locate_owners_for_segment` 返回 `Owners` 视图而不再是切片。编译器会指出每一处。
+- `CacheConfig` 新增了字段 `mode`、`num_owners`、`capacity_factor` 和 `groups`，`CacheTransport` 新增了必须实现的方法
+  `send`（不需要应答的命令）。请用 `CacheConfig::new` 创建 `CacheConfig` 再修改所需的值，并在自己的传输实现中加上 `send`；
+  编译器会指出每一处。`CacheRpcPayload` 新增了变体 `BackupWrite` 和 `Ack`。
+- `WriteCommand` 新增了变体 `PutMap`（即 `putAll`：它没有单一的 `key` 和 `segment`），`BackupOperation` 新增了变体
+  `PutMap`，`ResponseValue` 新增了变体 `Map`。对它们做 `match` 时需要补上新分支。
 
 ### Deprecated
 

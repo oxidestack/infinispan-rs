@@ -38,7 +38,7 @@ unexpected answer. The port returned "no value"; it now returns the error (`cach
 | `cache/impl/EncoderCache`, `DecoratedCache`, `InvocationHelper` | fewer future allocations; implicit-transaction rollback errors | no behaviour; transactions |
 | `expiration` | `TimeoutException` moves to `commons` | Java packaging |
 | `distribution/ch/impl` | immutable collections; `HashFunctionPartitioner` takes a bit mask, the same 31 bits for MurmurHash3 | no behaviour |
-| `distribution/group` | `Grouper.computeGroup` default; `GroupFilter` removed | grouping is not ported |
+| `distribution/group` | `Grouper.computeGroup` default; `GroupFilter` removed | `Grouper` has no default to port and `GroupFilter` was never here |
 | `factories/InterceptorChainFactory`, `EmptyConstructorNamedCacheFactory` | custom interceptors and scattered, biased and IRAC components are gone; a traced persistence manager | not ported: the port has no interceptor chain to configure, no stores and no cross-site |
 | `factories/GlobalComponentRegistry`, `globalstate/GlobalConfigurationManagerImpl` | module command factories, `ensureComponentRunning`; `CONFIG` is registered from `postStart` | no module commands or component lifecycle here; the port registers `CONFIG` after the transport connects, as before |
 | `configuration` | scattered and biased settings and invalidation batch size gone; cache `aliases`; `isolationLevel` renamed; the key partitioner is set up from the hash settings | none of these settings is ported; no default of a ported setting changed |

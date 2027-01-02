@@ -1,4 +1,4 @@
-//! Port of `HashFunctionPartitioner` (core 14.0.35.Final,
+//! Port of `HashFunctionPartitioner` (core 15.0.19.Final,
 //! `distribution/ch/impl/HashFunctionPartitioner.java`).
 
 use super::murmur_hash3::{HashKey, hash_object};
@@ -31,7 +31,12 @@ impl HashFunctionPartitioner {
 
     /// `getSegment(Object)` (`:64-67`): `(hash & Integer.MAX_VALUE) / segmentSize`.
     pub fn get_segment(&self, key: &HashKey) -> i32 {
-        (hash_object(key) & i32::MAX) / self.segment_size
+        self.segment_for_hash(hash_object(key))
+    }
+
+    /// `getSegmentForHash`: the segment of a key's `MurmurHash3` value.
+    pub fn segment_for_hash(&self, hash: i32) -> i32 {
+        (hash & i32::MAX) / self.segment_size
     }
 
     /// `getSegmentEndHashes()` (`:73-79`).

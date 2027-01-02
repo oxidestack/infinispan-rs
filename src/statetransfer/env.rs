@@ -23,6 +23,8 @@ pub trait StateTransferEnv: Send + Sync {
     fn apply_entries(&self, segment: i32, entries: Vec<InternalCacheEntry>) -> BoxFuture<'static, ()>;
     /// The live entries of a segment, as `InternalCacheEntry`s (`LocalPublisherManager.entryPublisher`).
     fn segment_entries(&self, segment: i32) -> Vec<InternalCacheEntry>;
+    /// `commandAckCollector.onMembersChange`: the members of the write hash of a topology just installed.
+    fn members_changed(&self, _members: &[Address]) {}
     /// `removeSegments` for every segment `keep` rejects (data of segments this node lost).
     fn remove_segments_not(&self, keep: &dyn Fn(i32) -> bool);
     /// `cache.getStatus().allowInvocations()`.

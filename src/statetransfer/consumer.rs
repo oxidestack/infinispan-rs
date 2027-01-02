@@ -61,7 +61,7 @@ pub struct StateConsumer {
 }
 
 fn owned_segments(ch: &ConsistentHash, address: &Address) -> IntSet {
-    IntSet::of(ch.as_replicated().segments_for_owner(address).into_iter().map(|s| s as i32))
+    IntSet::of(ch.segments_for_owner(address).into_iter().map(|s| s as i32))
 }
 
 impl StateConsumer {
@@ -115,11 +115,11 @@ impl StateConsumer {
         let Some(t) = self.distribution.cache_topology() else { return false };
         let (Some(w), Some(r)) = (t.write_consistent_hash(), t.read_consistent_hash()) else { return false };
         let me = self.env.address();
-        let (w, r, segment) = (w.as_replicated(), r.as_replicated(), segment as usize);
+        let segment = segment as usize;
         if segment >= w.num_segments() || segment >= r.num_segments() {
             return false;
         }
-        w.locate_owners_for_segment(segment).contains(&me) && !r.locate_owners_for_segment(segment).contains(&me)
+        w.is_segment_owner(&me, segment) && !r.is_segment_owner(&me, segment)
     }
 
     /// `inflightRequestCount`: segments with an outstanding transfer.
@@ -188,6 +188,8 @@ impl StateConsumer {
         *self.cache_topology.lock().unwrap() = Some(topology.clone());
         self.distribution.set_cache_topology(topology.clone());
         self.lock.notify_topology_installed(topology.topology_id);
+
+        self.env.members_changed(new_write_ch.members());
 
         // fetch data segments from other owners
         if !start_conflict_resolution {
@@ -290,7 +292,7 @@ impl StateConsumer {
         let mut sources: Vec<(Address, IntSet)> = Vec::new();
         let mut without_source = IntSet::new();
         for s in segments.iter() {
-            let owners = read.as_replicated().locate_owners_for_segment(s as usize);
+            let owners = read.locate_owners_for_segment(s as usize);
             let source = if owners.contains(&me) { None } else { owners.into_iter().find(|o| *o != me && !excluded.contains(o)) };
             match source {
                 Some(src) => match sources.iter_mut().find(|(a, _)| *a == src) {

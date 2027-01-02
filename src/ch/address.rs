@@ -1,7 +1,7 @@
 //! `org.infinispan.remoting.transport.Address` as the consistent hash sees it: a
 //! `JGroupsAddress` wrapping a JGroups address, or a `PersistentUUID`.
 
-use super::java_util::{HashMapInit, hash_map_iteration_order};
+use super::java_util::{HashMapInit, hash_map_iteration_order, uuid_hash_code};
 use jgroups::wire::address::Address as JAddress;
 use std::net::IpAddr;
 
@@ -38,6 +38,14 @@ impl Address {
         }
     }
 
+    /// The site, rack and machine ids of a topology-aware address (`JGroupsTopologyAwareAddress`,
+    /// which wraps an `ExtendedUUID`), each absent when unset; `None` for any other address.
+    pub fn topology_ids(&self) -> Option<[Option<&[u8]>; 3]> {
+        let Address::JGroups(JAddress::ExtendedUuid { entries, .. }) = self else { return None };
+        let get = |key: &[u8]| entries.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_slice());
+        Some([get(b"site-id"), get(b"rack-id"), get(b"machine-id")])
+    }
+
     /// `Address.hashCode()`. `org.jgroups.util.UUID.hashCode` (`UUID.java:168`) and
     /// `java.util.UUID.hashCode` differ: the former mixes the halves with `>> 32` on both, the
     /// latter XORs them first.
@@ -52,10 +60,7 @@ impl Address {
             }
             Address::JGroups(JAddress::IpAddressNoHost { port }) => i32::from(*port),
             Address::JGroups(JAddress::IpAddress { ip, port, .. }) => inet_address_hash_code(ip).wrapping_add(i32::from(*port)),
-            Address::Persistent { msb, lsb } => {
-                let hilo = msb ^ lsb;
-                ((hilo >> 32) as i32) ^ (hilo as i32)
-            }
+            Address::Persistent { msb, lsb } => uuid_hash_code(*msb, *lsb),
         }
     }
 }

@@ -8,7 +8,7 @@
 #
 # Usage: upstream-tools/generate-topology-vectors.sh [--check | --capture]
 #   --check writes into a scratch dir and cmp's against tests/vectors/, exit non-zero on any mismatch.
-#   --capture re-records java_pair_topology.hex from a live two-node Java cluster. Its addresses are random, so it is
+#   --capture re-records stream.hex and java_pair_topology.hex from live two-node Java clusters. Their addresses are random, so
 #   not one of the files --check compares.
 set -euo pipefail
 
@@ -34,6 +34,9 @@ javac -cp "$WORK/libs/*" -d "$WORK/cls" "$TV"/src/main/java/gen/*.java \
 
 FILES=()
 if [[ "${1:-}" == "--capture" ]]; then
+  java -Djava.util.logging.config.file=/dev/null -cp "$WORK/cls:$WORK/libs/*" gen.StreamCaptureGen \
+    "$OUT_DIR/stream.hex" >/dev/null
+  echo "wrote: stream.hex"
   java -Djava.util.logging.config.file=/dev/null -cp "$WORK/cls:$WORK/libs/*" gen.PairCaptureGen \
     "$OUT_DIR/java_pair_topology.hex" >/dev/null
   echo "wrote: java_pair_topology.hex"

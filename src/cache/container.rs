@@ -3,6 +3,7 @@
 //! [`super::data_container`]). Keys are compared by
 //! their marshalled form, which is canonical for the `String`/primitive keys MockServer uses.
 
+use crate::statetransfer::int_set::IntSet;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -99,6 +100,9 @@ impl Inner {
 #[derive(Default)]
 pub struct DataContainer {
     inner: Mutex<Inner>,
+    /// how often [`DataContainer::remove_segments`] removed something: a stream that listed keys before it lists
+    /// them again
+    removals: std::sync::atomic::AtomicU64,
     /// entries the policy evicted, until the engine notifies them
     evicted: Mutex<Vec<StoredEntry>>,
     time: RwLock<Option<Arc<dyn TimeService>>>,
@@ -107,7 +111,7 @@ pub struct DataContainer {
 impl DataContainer {
     /// A container bounded to `max_count` entries by Caffeine's W-TinyLFU (`maxCount` + REMOVE).
     pub fn bounded(max_count: u64) -> Self {
-        DataContainer { inner: Mutex::new(Inner { map: HashMap::new(), eviction: Some(Eviction::new(max_count)), hashes: HashMap::new() }), evicted: Mutex::new(Vec::new()), time: RwLock::new(None) }
+        DataContainer { inner: Mutex::new(Inner { map: HashMap::new(), eviction: Some(Eviction::new(max_count)), hashes: HashMap::new() }), removals: Default::default(), evicted: Mutex::new(Vec::new()), time: RwLock::new(None) }
     }
 
     /// Replace this container's clock (`TestingUtil.replaceComponent(manager, TimeService.class, ts, true)`).
@@ -231,7 +235,35 @@ impl DataContainer {
             }
             live
         });
-        before - inner.map.len()
+        let removed = before - inner.map.len();
+        if removed > 0 {
+            self.removals.fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
+        removed
+    }
+
+    /// The keys of each of `segments`' entries, found in one pass, and the count of removals they were listed at.
+    pub(crate) fn keys_by_segment(&self, segments: &IntSet) -> (u64, HashMap<i32, Vec<Vec<u8>>>) {
+        let inner = self.inner.lock().unwrap();
+        let mut out: HashMap<i32, Vec<Vec<u8>>> = HashMap::new();
+        for (k, e) in &inner.map {
+            if segments.contains(e.segment) {
+                out.entry(e.segment).or_default().push(k.clone());
+            }
+        }
+        (self.removals.load(std::sync::atomic::Ordering::Acquire), out)
+    }
+
+    /// The live entries under `keys`, without touching the eviction policy; `None` when segments were removed since
+    /// `removals`, so that an absent key may be one this node gave up.
+    pub(crate) fn entries_of(&self, keys: &[Vec<u8>], removals: u64) -> Option<Vec<StoredEntry>> {
+        let now = self.now();
+        let inner = self.inner.lock().unwrap();
+        // read under the lock a removal takes
+        if self.removals.load(std::sync::atomic::Ordering::Acquire) != removals {
+            return None;
+        }
+        Some(keys.iter().filter_map(|k| inner.map.get(k)).filter(|e| !e.expired(now)).cloned().collect())
     }
 
     /// Removes `key`'s entry and returns it.

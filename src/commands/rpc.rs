@@ -4,12 +4,14 @@
 //! `SingleRpcCommand` (id 1, `commands/remote/SingleRpcCommand.java:50-57`: `writeObject(command)`).
 
 use super::object::{CacheObject, UserValue};
+use super::stream::{self, StreamCommand};
+use super::triangle::{self, Ack, BackupOperation, BackupWrite};
 use crate::marshall::marshall_util::{marshall_size, unmarshall_size};
 use crate::statetransfer::chunk::StateChunk;
 use crate::statetransfer::int_set::IntSet;
 use super::write::{WriteCommand, flags};
 use crate::marshall::error::{Error, Result};
-use crate::topology::wire::{ID_NULL, ObjectInput, ObjectOutput};
+use crate::topology::wire::{ObjectInput, ObjectOutput};
 
 /// The externalizer id of `CacheRpcCommandExternalizer`, which frames every cache command.
 pub const ID_CACHE_RPC_COMMAND: u8 = 36;
@@ -23,6 +25,9 @@ pub const STATE_RESPONSE_COMMAND_ID: u8 = 20;
 pub const STATE_TRANSFER_START_COMMAND_ID: u8 = 116;
 /// `StateTransferCancelCommand.COMMAND_ID`.
 pub const STATE_TRANSFER_CANCEL_COMMAND_ID: u8 = 117;
+
+/// `TriangleAckExternalizer`'s id, which frames the two acks of the triangle write path.
+pub const ID_TRIANGLE_ACK: u8 = 114;
 
 /// `ByteString.MAX_LENGTH`: the longest cache name in UTF-8 bytes, since a command carries it behind one length byte.
 pub const MAX_CACHE_NAME_LEN: usize = 255;
@@ -87,6 +92,12 @@ pub enum CacheRpcPayload {
     StateCancel(StateTransferSegments),
     /// `StateResponseCommand`: the state of some segments.
     StateResponse(StateResponse),
+    /// A `BackupWriteCommand`: a primary owner's write for a backup owner.
+    BackupWrite(BackupWrite),
+    /// `BackupMultiKeyAckCommand` or `ExceptionAckCommand`: a backup owner's answer to the originator.
+    Ack(Ack),
+    /// A stream's command: `InitialPublisherCommand` and its kin.
+    Stream(StreamCommand),
 }
 
 /// A `CacheRpcCommand`: a command addressed to one named cache on another node.
@@ -111,23 +122,43 @@ impl CacheRpcCommand {
             CacheRpcPayload::StateStart(_) => STATE_TRANSFER_START_COMMAND_ID,
             CacheRpcPayload::StateCancel(_) => STATE_TRANSFER_CANCEL_COMMAND_ID,
             CacheRpcPayload::StateResponse(_) => STATE_RESPONSE_COMMAND_ID,
+            CacheRpcPayload::BackupWrite(ref c) => c.command_id(),
+            CacheRpcPayload::Ack(ref c) => c.command_id(),
+            CacheRpcPayload::Stream(ref c) => c.command_id(),
         }
     }
 
-    /// Whether `buf` is a `CacheRpcCommand` frame (`ID_INTERNAL` 36) rather than a topology command (31).
+    /// Whether `buf` is a cache's own frame (`CacheRpcCommand`, `ID_INTERNAL` 36, or a triangle ack, 114) rather than a
+    /// topology command (31).
     pub fn is_cache_rpc(buf: &[u8]) -> bool {
-        ObjectInput::new(buf).expect_internal(ID_CACHE_RPC_COMMAND, "CacheRpcCommand header").is_ok()
+        Self::read_header(&mut ObjectInput::new(buf)).is_ok()
+    }
+
+    /// The frame's header up to the cache name: the command id, and whether it is a triangle ack.
+    fn read_header(i: &mut ObjectInput) -> Result<(u8, bool)> {
+        let mut peek = i.r;
+        let ack = peek.read_unsigned_byte()? == crate::topology::wire::ID_INTERNAL && peek.read_unsigned_byte()? == ID_TRIANGLE_ACK;
+        if ack {
+            i.expect_internal(ID_TRIANGLE_ACK, "triangle ack header")?;
+            Ok((i.r.read_unsigned_byte()?, true))
+        } else {
+            i.expect_internal(ID_CACHE_RPC_COMMAND, "CacheRpcCommand header")?;
+            let _core = i.r.read_byte()?;
+            Ok((i.r.read_short()? as u8, false))
+        }
+    }
+
+    fn read_cache_name(i: &mut ObjectInput) -> Result<String> {
+        let len = i.r.read_unsigned_byte()? as usize;
+        let name = i.r.read_raw(len)?;
+        String::from_utf8(name.to_vec()).map_err(|e| Error::Malformed(e.to_string()))
     }
 
     /// The cache name of a frame, without decoding its payload (a state chunk is large).
     pub fn peek_cache_name(buf: &[u8]) -> Result<String> {
         let mut i = ObjectInput::new(buf);
-        i.expect_internal(ID_CACHE_RPC_COMMAND, "CacheRpcCommand header")?;
-        let _core = i.r.read_byte()?;
-        let _id = i.r.read_short()?;
-        let len = i.r.read_unsigned_byte()? as usize;
-        let name = i.r.read_raw(len)?;
-        String::from_utf8(name.to_vec()).map_err(|e| Error::Malformed(e.to_string()))
+        Self::read_header(&mut i)?;
+        Self::read_cache_name(&mut i)
     }
 
     /// `marshaller.objectToBuffer(command)`.
@@ -136,9 +167,14 @@ impl CacheRpcCommand {
     /// If the cache name is longer than [`MAX_CACHE_NAME_LEN`]: [`check_cache_name`] refuses such a cache at its start.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut o = ObjectOutput::new();
-        o.write_internal_header(ID_CACHE_RPC_COMMAND);
-        o.w.write_byte(0);
-        o.w.write_short(self.command_id() as i16);
+        if matches!(self.payload, CacheRpcPayload::Ack(_)) {
+            o.write_internal_header(ID_TRIANGLE_ACK);
+            o.w.write_unsigned_byte(self.command_id());
+        } else {
+            o.write_internal_header(ID_CACHE_RPC_COMMAND);
+            o.w.write_byte(0);
+            o.w.write_short(self.command_id() as i16);
+        }
         // ByteString.writeObject
         let name = self.cache_name.as_bytes();
         let len = u8::try_from(name.len()).expect(CACHE_NAME_TOO_LONG);
@@ -171,6 +207,9 @@ impl CacheRpcCommand {
                 o.w.write_boolean(c.apply_state);
                 o.w.write_int(c.topology_id);
             }
+            CacheRpcPayload::BackupWrite(c) => c.write(&mut o),
+            CacheRpcPayload::Ack(c) => c.write(&mut o),
+            CacheRpcPayload::Stream(c) => c.write(&mut o),
         }
         o.into_bytes()
     }
@@ -195,6 +234,7 @@ impl CacheRpcCommand {
                 WriteCommand::Remove(c) => add(&mut out, &[&c.key, &c.value]),
                 WriteCommand::RemoveExpired(c) => add(&mut out, &[&c.key, &c.value]),
                 WriteCommand::Clear(_) => {}
+                WriteCommand::PutMap(c) => out.extend(entry_values(&c.entries)),
             },
             CacheRpcPayload::ClusteredGet(g) => add(&mut out, &[&g.key]),
             CacheRpcPayload::StateResponse(s) => {
@@ -202,7 +242,18 @@ impl CacheRpcCommand {
                     add(&mut out, &[&entry.key, &entry.value]);
                 }
             }
-            CacheRpcPayload::StateStart(_) | CacheRpcPayload::StateCancel(_) => {}
+            CacheRpcPayload::BackupWrite(b) => match &b.operation {
+                BackupOperation::Write { key, value, .. } | BackupOperation::Replace { key, value, .. } | BackupOperation::RemoveExpired { key, value, .. } => add(&mut out, &[key, value]),
+                BackupOperation::Remove { key, .. } => add(&mut out, &[key]),
+                BackupOperation::Compute { key, function, .. } => {
+                    add(&mut out, &[key]);
+                    out.push(&function.function);
+                }
+                BackupOperation::PutMap { entries, .. } => out.extend(entry_values(entries)),
+                BackupOperation::Noop => {}
+            },
+            CacheRpcPayload::Stream(c) => out = c.user_values(),
+            CacheRpcPayload::StateStart(_) | CacheRpcPayload::StateCancel(_) | CacheRpcPayload::Ack(_) => {}
         }
         out
     }
@@ -210,12 +261,11 @@ impl CacheRpcCommand {
     /// Reads a command from its bytes.
     pub fn from_bytes(buf: &[u8]) -> Result<Self> {
         let mut i = ObjectInput::new(buf);
-        i.expect_internal(ID_CACHE_RPC_COMMAND, "CacheRpcCommand header")?;
-        let _core = i.r.read_byte()?;
-        let id = i.r.read_short()? as u8;
-        let len = i.r.read_unsigned_byte()? as usize;
-        let name = i.r.read_raw(len)?;
-        let cache_name = String::from_utf8(name.to_vec()).map_err(|e| Error::Malformed(e.to_string()))?;
+        let (id, ack) = Self::read_header(&mut i)?;
+        let cache_name = Self::read_cache_name(&mut i)?;
+        if ack {
+            return Ok(Self { cache_name, payload: CacheRpcPayload::Ack(Ack::read(&mut i, id)?) });
+        }
         let payload = match id {
             SINGLE_RPC_COMMAND_ID => CacheRpcPayload::Single(WriteCommand::read(&mut i)?),
             CLUSTERED_GET_COMMAND_ID => {
@@ -239,9 +289,21 @@ impl CacheRpcCommand {
                 let topology_id = i.r.read_int()?;
                 CacheRpcPayload::StateResponse(StateResponse { topology_id, chunks, apply_state })
             }
+            triangle::SINGLE_KEY_BACKUP_WRITE_COMMAND_ID | triangle::PUT_MAP_BACKUP_WRITE_COMMAND_ID | triangle::BACKUP_NOOP_COMMAND_ID => CacheRpcPayload::BackupWrite(BackupWrite::read(&mut i, id)?),
+            stream::INITIAL_PUBLISHER_COMMAND_ID
+            | stream::NEXT_PUBLISHER_COMMAND_ID
+            | stream::CANCEL_PUBLISHER_COMMAND_ID
+            | stream::REDUCTION_PUBLISHER_COMMAND_ID => CacheRpcPayload::Stream(StreamCommand::read(&mut i, id)?),
             other => return Err(Error::UnknownTag { what: "cache rpc command id", value: other as i64 }),
         };
-        let _ = ID_NULL;
         Ok(Self { cache_name, payload })
     }
+}
+
+/// The user objects among the keys and values of a `putAll`.
+fn entry_values(entries: &[(CacheObject, CacheObject)]) -> impl Iterator<Item = &UserValue> {
+    entries.iter().flat_map(|(key, value)| [key, value]).filter_map(|o| match o {
+        CacheObject::User(u) => Some(u),
+        _ => None,
+    })
 }
