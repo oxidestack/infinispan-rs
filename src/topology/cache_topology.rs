@@ -1,9 +1,16 @@
 //! Port of `CacheTopology` and its `Phase` (core 15.0.19.Final, `topology/CacheTopology.java`),
-//! plus the `ConsistentHash` the REPL port can carry.
+//! plus the `ConsistentHash` it carries and the factory kinds that build it.
 
+use super::messages::ConsistentHashFactoryKind;
 use super::wire::{ID_NULL, ObjectInput, ObjectOutput, Reusable, require_members};
-use crate::ch::address::Address;
+use crate::ch::address::{Address, CapacityFactors};
+use crate::ch::default_consistent_hash::DefaultConsistentHash;
 use crate::ch::replicated_consistent_hash::ReplicatedConsistentHash;
+use crate::ch::{
+    default_consistent_hash_factory as distributed, replicated_consistent_hash_factory as replicated,
+    sync_consistent_hash_factory as sync, sync_replicated_consistent_hash_factory as sync_replicated,
+    topology_aware_sync_consistent_hash_factory as topology_aware,
+};
 use crate::marshall::error::{Error, Result};
 use crate::marshall::marshall_util::{marshall_enum_ordinal, unmarshall_enum_ordinal};
 
@@ -59,12 +66,13 @@ impl Phase {
     }
 }
 
-/// The consistent hashes a REPL_SYNC cache uses. (`DefaultConsistentHash` belongs to DIST caches,
-/// which this port does not reach: MockServer's cache is REPL_SYNC.)
+/// The consistent hash of a cache.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConsistentHash {
     /// A replicated cache's consistent hash.
     Replicated(ReplicatedConsistentHash),
+    /// A distributed cache's consistent hash.
+    Distributed(DefaultConsistentHash),
 }
 
 impl ConsistentHash {
@@ -72,13 +80,55 @@ impl ConsistentHash {
     pub fn members(&self) -> &[Address] {
         match self {
             ConsistentHash::Replicated(c) => c.members(),
+            ConsistentHash::Distributed(c) => c.members(),
         }
     }
 
-    /// The replicated consistent hash inside.
-    pub fn as_replicated(&self) -> &ReplicatedConsistentHash {
+    /// The number of segments.
+    pub fn num_segments(&self) -> usize {
         match self {
-            ConsistentHash::Replicated(c) => c,
+            ConsistentHash::Replicated(c) => c.num_segments(),
+            ConsistentHash::Distributed(c) => c.num_segments(),
+        }
+    }
+
+    /// `locateOwnersForSegment`: the owners, primary first.
+    pub fn locate_owners_for_segment(&self, segment: usize) -> Vec<Address> {
+        match self {
+            ConsistentHash::Replicated(c) => c.locate_owners_for_segment(segment),
+            ConsistentHash::Distributed(c) => c.locate_owners_for_segment(segment).to_vec(),
+        }
+    }
+
+    /// `locatePrimaryOwnerForSegment`.
+    pub fn locate_primary_owner_for_segment(&self, segment: usize) -> &Address {
+        match self {
+            ConsistentHash::Replicated(c) => c.locate_primary_owner_for_segment(segment),
+            ConsistentHash::Distributed(c) => c.locate_primary_owner_for_segment(segment),
+        }
+    }
+
+    /// Whether `node` is one of the owners of `segment`.
+    pub fn is_segment_owner(&self, node: &Address, segment: usize) -> bool {
+        match self {
+            ConsistentHash::Replicated(c) => c.locate_owners_for_segment(segment).contains(node),
+            ConsistentHash::Distributed(c) => c.is_segment_local_to_node(node, segment),
+        }
+    }
+
+    /// `getSegmentsForOwner`, ascending.
+    pub fn segments_for_owner(&self, owner: &Address) -> Vec<usize> {
+        match self {
+            ConsistentHash::Replicated(c) => c.segments_for_owner(owner),
+            ConsistentHash::Distributed(c) => c.segments_for_owner(owner),
+        }
+    }
+
+    /// The replicated consistent hash inside, `None` for a distributed cache's.
+    pub fn as_replicated(&self) -> Option<&ReplicatedConsistentHash> {
+        match self {
+            ConsistentHash::Replicated(c) => Some(c),
+            ConsistentHash::Distributed(_) => None,
         }
     }
 }
@@ -189,6 +239,7 @@ impl ObjectOutput {
         match ch {
             None => self.write_null(),
             Some(ConsistentHash::Replicated(c)) => self.write_replicated_consistent_hash(c),
+            Some(ConsistentHash::Distributed(c)) => self.write_default_consistent_hash(c),
         }
     }
 
@@ -230,7 +281,10 @@ impl ObjectInput<'_> {
             super::wire::ID_REPLICATED_CONSISTENT_HASH => {
                 Ok(Some(ConsistentHash::Replicated(self.read_replicated_consistent_hash()?)))
             }
-            other => Err(Error::UnknownTag { what: "consistent hash externalizer id (REPL port: only ReplicatedConsistentHash)", value: other as i64 }),
+            super::wire::ID_DEFAULT_CONSISTENT_HASH => {
+                Ok(Some(ConsistentHash::Distributed(self.read_default_consistent_hash()?)))
+            }
+            other => Err(Error::UnknownTag { what: "consistent hash externalizer id", value: other as i64 }),
         }
     }
 
@@ -268,12 +322,11 @@ impl ObjectInput<'_> {
     }
 }
 
-/// `ConsistentHashFactory` operations over the REPL-reachable hashes. `Sync` (a DIST factory, which
-/// builds `DefaultConsistentHash`) is rejected: a REPL_SYNC cache never selects it
-/// (`StateTransferManagerImpl.pickConsistentHashFactory`, `:144`).
-impl super::messages::ConsistentHashFactoryKind {
-    fn unsupported(self) -> String {
-        format!("ConsistentHashFactory {self:?} builds DefaultConsistentHash, which this REPL port does not carry")
+/// `ConsistentHashFactory` operations. A factory takes only the hashes it builds; another kind is the
+/// `ClassCastException` Java raises, as an error.
+impl ConsistentHashFactoryKind {
+    fn mismatch(self) -> String {
+        format!("ConsistentHashFactory {self:?} was given the hash of another kind of cache")
     }
 
     /// `create`.
@@ -282,14 +335,17 @@ impl super::messages::ConsistentHashFactoryKind {
         num_owners: i32,
         num_segments: i32,
         members: &[Address],
-        capacity_factors: Option<&crate::ch::address::CapacityFactors>,
+        capacity_factors: Option<&CapacityFactors>,
     ) -> std::result::Result<ConsistentHash, String> {
-        use crate::ch::{replicated_consistent_hash_factory as plain, sync_replicated_consistent_hash_factory as sync};
-        use super::messages::ConsistentHashFactoryKind::*;
+        use ConsistentHash::{Distributed, Replicated as Repl};
         match self {
-            SyncReplicated => sync::create(num_owners, num_segments, members, capacity_factors).map(ConsistentHash::Replicated),
-            Replicated => plain::create(num_owners, num_segments, members, capacity_factors).map(ConsistentHash::Replicated),
-            Sync => Err(self.unsupported()),
+            Self::SyncReplicated => sync_replicated::create(num_owners, num_segments, members, capacity_factors).map(Repl),
+            Self::Replicated => replicated::create(num_owners, num_segments, members, capacity_factors).map(Repl),
+            Self::Sync => sync::create(num_owners, num_segments, members, capacity_factors).map(Distributed),
+            Self::TopologyAwareSync => {
+                topology_aware::create(num_owners, num_segments, members, capacity_factors).map(Distributed)
+            }
+            Self::Default => distributed::create(num_owners, num_segments, members, capacity_factors).map(Distributed),
         }
     }
 
@@ -298,48 +354,43 @@ impl super::messages::ConsistentHashFactoryKind {
         self,
         base: &ConsistentHash,
         new_members: &[Address],
-        capacity_factors: Option<&crate::ch::address::CapacityFactors>,
+        capacity_factors: Option<&CapacityFactors>,
     ) -> std::result::Result<ConsistentHash, String> {
-        use crate::ch::{replicated_consistent_hash_factory as plain, sync_replicated_consistent_hash_factory as sync};
-        use super::messages::ConsistentHashFactoryKind::*;
-        let ConsistentHash::Replicated(b) = base;
-        match self {
-            SyncReplicated => sync::update_members(b, new_members, capacity_factors).map(ConsistentHash::Replicated),
-            Replicated => plain::update_members(b, new_members, capacity_factors).map(ConsistentHash::Replicated),
-            Sync => Err(self.unsupported()),
+        use ConsistentHash::{Distributed, Replicated as Repl};
+        match (self, base) {
+            (Self::SyncReplicated, Repl(b)) => sync_replicated::update_members(b, new_members, capacity_factors).map(Repl),
+            (Self::Replicated, Repl(b)) => replicated::update_members(b, new_members, capacity_factors).map(Repl),
+            (Self::Sync, Distributed(b)) => sync::update_members(b, new_members, capacity_factors).map(Distributed),
+            (Self::TopologyAwareSync, Distributed(b)) => {
+                topology_aware::update_members(b, new_members, capacity_factors).map(Distributed)
+            }
+            (Self::Default, Distributed(b)) => distributed::update_members(b, new_members, capacity_factors).map(Distributed),
+            _ => Err(self.mismatch()),
         }
     }
 
     /// `rebalance`.
     pub fn rebalance(self, base: &ConsistentHash) -> std::result::Result<ConsistentHash, String> {
-        use crate::ch::{replicated_consistent_hash_factory as plain, sync_replicated_consistent_hash_factory as sync};
-        use super::messages::ConsistentHashFactoryKind::*;
-        let ConsistentHash::Replicated(b) = base;
-        match self {
-            SyncReplicated => sync::rebalance(b).map(ConsistentHash::Replicated),
-            Replicated => plain::rebalance(b).map(ConsistentHash::Replicated),
-            Sync => Err(self.unsupported()),
+        use ConsistentHash::{Distributed, Replicated as Repl};
+        match (self, base) {
+            (Self::SyncReplicated, Repl(b)) => sync_replicated::rebalance(b).map(Repl),
+            (Self::Replicated, Repl(b)) => replicated::rebalance(b).map(Repl),
+            (Self::Sync, Distributed(b)) => sync::rebalance(b).map(Distributed),
+            (Self::TopologyAwareSync, Distributed(b)) => topology_aware::rebalance(b).map(Distributed),
+            (Self::Default, Distributed(b)) => distributed::rebalance(b).map(Distributed),
+            _ => Err(self.mismatch()),
         }
     }
 
     /// `union`.
     pub fn union(self, a: &ConsistentHash, b: &ConsistentHash) -> std::result::Result<ConsistentHash, String> {
-        let (ConsistentHash::Replicated(a), ConsistentHash::Replicated(b)) = (a, b);
-        match self {
-            super::messages::ConsistentHashFactoryKind::Sync => Err(self.unsupported()),
-            _ => a.union(b).map(ConsistentHash::Replicated),
+        use ConsistentHash::{Distributed, Replicated as Repl};
+        match (self, a, b) {
+            (Self::SyncReplicated | Self::Replicated, Repl(a), Repl(b)) => a.union(b).map(Repl),
+            (Self::Sync | Self::TopologyAwareSync | Self::Default, Distributed(a), Distributed(b)) => {
+                a.union(b).map(Distributed)
+            }
+            _ => Err(self.mismatch()),
         }
-    }
-}
-
-impl ConsistentHash {
-    /// The number of segments.
-    pub fn num_segments(&self) -> usize {
-        self.as_replicated().num_segments()
-    }
-
-    /// `locateOwnersForSegment`.
-    pub fn locate_owners_for_segment(&self, segment: usize) -> Vec<Address> {
-        self.as_replicated().locate_owners_for_segment(segment)
     }
 }

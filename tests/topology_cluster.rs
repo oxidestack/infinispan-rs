@@ -470,7 +470,7 @@ async fn test_delay_join_response_after_rebalance_start() {
     wait_members(&c, &[0, 1, joiner, second], CACHE, &[0, 1, joiner, second]).await;
     for i in [0, 1, joiner, second] {
         let t = c.cache_topology(i, CACHE).unwrap();
-        let ch = t.read_consistent_hash().unwrap().as_replicated();
+        let ch = t.read_consistent_hash().unwrap().as_replicated().unwrap();
         for m in t.members() {
             assert_eq!(ch.segments_for_owner(m).len(), 256);
         }
@@ -482,7 +482,7 @@ async fn test_delay_join_response_after_rebalance_start() {
 fn assert_all_own_every_segment(c: &TestCluster, nodes: &[usize]) {
     for i in nodes {
         let t = c.cache_topology(*i, CACHE).unwrap();
-        let ch = t.read_consistent_hash().unwrap().as_replicated();
+        let ch = t.read_consistent_hash().unwrap().as_replicated().unwrap();
         for m in t.members() {
             assert_eq!(ch.segments_for_owner(m).len(), 256, "{m:?} owns every segment");
         }

@@ -140,6 +140,21 @@ pub fn hash_map_iteration_order(hashes: &[i32], init: HashMapInit) -> Vec<usize>
     idx
 }
 
+/// `java.lang.Long.hashCode`.
+pub fn long_hash_code(v: i64) -> i32 {
+    (v ^ ((v as u64) >> 32) as i64) as i32
+}
+
+/// `java.lang.Boolean.hashCode`.
+pub fn boolean_hash_code(v: bool) -> i32 {
+    if v { 1231 } else { 1237 }
+}
+
+/// `java.util.UUID.hashCode`, of its two halves.
+pub fn uuid_hash_code(msb: i64, lsb: i64) -> i32 {
+    long_hash_code(msb ^ lsb)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

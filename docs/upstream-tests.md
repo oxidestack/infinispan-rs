@@ -284,15 +284,15 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/ZeroCapacityNodeTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/AffinityPartitionerTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/BaseCHPersistenceTest` | out | - | persistent global state (a state directory kept across restarts) |
-| `core/distribution/ch/CapacityFactorsFunctionalTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/ch/CapacityFactorsFunctionalTest` | in | adapted | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/DefaultConsistentHashPersistenceTest` | out | - | persistent global state (a state directory kept across restarts) |
 | `core/distribution/ch/ReplicatedConsistentHashFactoryTest` | in | ported | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/ReplicatedConsistentHashPersistenceTest` | out | - | persistent global state (a state directory kept across restarts) |
-| `core/distribution/ch/SyncConsistentHashFactoryKeyDistributionTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/ch/SyncConsistentHashFactoryKeyDistributionTest` | in | adapted | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/SyncConsistentHashPersistenceTest` | out | - | persistent global state (a state directory kept across restarts) |
 | `core/distribution/ch/TopologyAwareSyncConsistentHashFactoryKeyDistributionTest` | in | no test methods | consistent hashing, partitioning, key groups and topology awareness |
-| `core/distribution/ch/impl/DefaultConsistentHashFactoryTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
-| `core/distribution/ch/impl/SyncConsistentHashFactoryTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/ch/impl/DefaultConsistentHashFactoryTest` | in | ported | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/ch/impl/SyncConsistentHashFactoryTest` | in | ported | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/groups/BaseUtilGroupTest` | in | no test methods | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/groups/GetGroupKeysTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/groups/GroupedKey` | out | - | shared base or helper of other classes, no test method of its own |
@@ -1506,4 +1506,5 @@ them on the wire between its nodes. Keycloak's clustered caches are `DIST_SYNC` 
 | `InvalidateL1Command` | L1 is not configured |
 | `GetKeyValueCommand` | runs on the node that reads; a remote read is a `ClusteredGetCommand` |
 | `Flag` and `EnumSet` objects | a command carries its flags as a long bit set |
+| `java.util.UUID` objects as keys or values (`UuidExternalizer`) | no clustered cache of Keycloak has them: its keys are strings and its own messages |
 | Java arrays other than `byte[]` inside a Java serialization stream | Keycloak does not use Java serialization for keys or values |

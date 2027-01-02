@@ -34,6 +34,8 @@ pub const ID_JGROUPS_ADDRESS: u8 = 20;
 /// `Ids.JGROUPS_TOPOLOGY_AWARE_ADDRESS`: a `JGroupsTopologyAwareAddress`, what an address that is an `ExtendedUUID`
 /// is in Java. Framed as a `JGroupsAddress`.
 pub const ID_JGROUPS_TOPOLOGY_AWARE_ADDRESS: u8 = 30;
+/// `Ids.DEFAULT_CONSISTENT_HASH`.
+pub const ID_DEFAULT_CONSISTENT_HASH: u8 = 27;
 /// `Ids.REPLICATED_CONSISTENT_HASH`.
 pub const ID_REPLICATED_CONSISTENT_HASH: u8 = 28;
 /// `Ids.PERSISTENT_UUID`.
@@ -74,6 +76,8 @@ pub enum Reusable {
     Address(Address),
     /// A replicated consistent hash.
     Rch(ReplicatedConsistentHash),
+    /// A distributed consistent hash.
+    Dch(Box<crate::ch::default_consistent_hash::DefaultConsistentHash>),
     /// `CacheTopology.equals` (topologyId, rebalanceId, phase, CHs, actualMembers).
     Topology(Box<CacheTopology>),
     /// An object with identity equality (`ManagerStatusResponse` defines no `equals`): it takes a
@@ -153,7 +157,8 @@ impl ObjectOutput {
         }
     }
 
-    /// `writeObject(address)`: `JGroupsAddress` (id 20, `hasChildren=false`) or `PersistentUUID` (97).
+    /// `writeObject(address)`: `JGroupsAddress` (id 20, `hasChildren=false`),
+    /// `JGroupsTopologyAwareAddress` (30, the same body) or `PersistentUUID` (97).
     pub fn write_address(&mut self, a: &Address) {
         match a {
             Address::JGroups(j) => {

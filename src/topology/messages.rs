@@ -21,6 +21,10 @@ pub const ID_UNSUCCESSFUL_RESPONSE: u8 = 6;
 pub const ID_UNSURE_RESPONSE: u8 = 29;
 /// The externalizer id of `CacheJoinInfo`.
 pub const ID_CACHE_JOIN_INFO: u8 = 49;
+/// The externalizer id of `DefaultConsistentHashFactory`.
+pub const ID_DEFAULT_CONSISTENT_HASH_FACTORY: u8 = 50;
+/// The externalizer id of `TopologyAwareSyncConsistentHashFactory`.
+pub const ID_TOPOLOGY_AWARE_SYNC_CONSISTENT_HASH_FACTORY: u8 = 54;
 /// The externalizer id of `ReplicatedConsistentHashFactory`.
 pub const ID_REPLICATED_CONSISTENT_HASH_FACTORY: u8 = 51;
 /// The externalizer id of `SyncConsistentHashFactory`.
@@ -112,6 +116,10 @@ pub enum ConsistentHashFactoryKind {
     Replicated,
     /// `SyncConsistentHashFactory`.
     Sync,
+    /// `TopologyAwareSyncConsistentHashFactory`.
+    TopologyAwareSync,
+    /// `DefaultConsistentHashFactory`.
+    Default,
 }
 
 impl ConsistentHashFactoryKind {
@@ -120,6 +128,8 @@ impl ConsistentHashFactoryKind {
             Self::SyncReplicated => ID_SYNC_REPLICATED_CONSISTENT_HASH_FACTORY,
             Self::Replicated => ID_REPLICATED_CONSISTENT_HASH_FACTORY,
             Self::Sync => ID_SYNC_CONSISTENT_HASH_FACTORY,
+            Self::TopologyAwareSync => ID_TOPOLOGY_AWARE_SYNC_CONSISTENT_HASH_FACTORY,
+            Self::Default => ID_DEFAULT_CONSISTENT_HASH_FACTORY,
         }
     }
 }
@@ -428,6 +438,8 @@ impl ObjectInput<'_> {
             ID_SYNC_REPLICATED_CONSISTENT_HASH_FACTORY => ConsistentHashFactoryKind::SyncReplicated,
             ID_REPLICATED_CONSISTENT_HASH_FACTORY => ConsistentHashFactoryKind::Replicated,
             ID_SYNC_CONSISTENT_HASH_FACTORY => ConsistentHashFactoryKind::Sync,
+            ID_TOPOLOGY_AWARE_SYNC_CONSISTENT_HASH_FACTORY => ConsistentHashFactoryKind::TopologyAwareSync,
+            ID_DEFAULT_CONSISTENT_HASH_FACTORY => ConsistentHashFactoryKind::Default,
             other => return Err(Error::UnknownTag { what: "ConsistentHashFactory externalizer id", value: other as i64 }),
         };
         let num_segments = self.r.read_int()?;

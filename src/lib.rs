@@ -45,7 +45,9 @@
 //! coordinator ([`topology::cluster_topology_manager`]) and per-node ([`topology::local_topology_manager`])
 //! managers that drive the four-phase rebalance over a [`topology::transport::TopologyTransport`] (the
 //! real jgroups-rs channel in [`topology::jgroups_transport`], an in-memory cluster in
-//! [`topology::testing`]).
+//! [`topology::testing`]). `ch` also has the distributed hash, [`ch::default_consistent_hash`] with its
+//! factories, which topologies carry, and key segments with groups ([`ch::key_partitioner`]); no cache is distributed
+//! yet.
 
 //! `manager` is the cluster executor: registered functions and runnables submitted to all or one of the members.
 
