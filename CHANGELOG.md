@@ -14,6 +14,10 @@ its section below.
 
 ### Bug fixes
 
+- A remote request whose caller timed out or stopped waiting was kept until an answer arrived, so a member that never
+  answers made the node grow for as long as it lived. It is now forgotten, and a late answer is ignored. A request to
+  a member that is not in the view, or leaves it, answers "cache not found" at once instead of waiting for the
+  timeout, and closing a node fails its outstanding requests with `ISPN000472`, as in Java.
 - A removed entry came back on a member that was receiving state when it was removed (a remove, a conditional remove
   or an expiration), and a `compute` there counted the version from nothing instead of from the value the others hold.
   A removal retried after a topology change now reaches every owner, [unlike in Java](docs/divergences.md).
