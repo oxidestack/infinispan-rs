@@ -40,6 +40,12 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
   types that go with an entry.
 - A node with a schema answers a request whose key, value or function its schema cannot read with the exception Java
   answers, before it runs it.
+- A cache can be distributed (`ClusterMode::DistSync`): each entry lives on `num_owners` members, next to Java 15.0.19
+  members or alone, with `putAll`, streams over the whole cluster, groups, capacity factors, and owners on different
+  sites, racks and machines. [What differs from Java](docs/behaviour-15.md#where-the-port-differs-from-java).
+- The distributed consistent hash: `DefaultConsistentHash` and its wire form, the `SyncConsistentHashFactory`,
+  `TopologyAwareSyncConsistentHashFactory` and `DefaultConsistentHashFactory` placements, and key segments with
+  groups and `Grouper`s, checked against 15.0.19.Final. Cache topologies and join information carry it.
 
 ### Bug fixes
 
@@ -57,13 +63,6 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
   Java node was an unknown tag. `InternalCacheValue` gained `metadata`.
 - `UnsureResponse` is read and written (`Response::Unsure`): a node asked for a key of a segment it does not read
   answers it instead of "no value", and the reader asks again.
-
-### Features
-
-- The distributed consistent hash: `DefaultConsistentHash` and its wire form, the `SyncConsistentHashFactory`,
-  `TopologyAwareSyncConsistentHashFactory` and `DefaultConsistentHashFactory` placements, and key segments with
-  groups and `Grouper`s, checked against 15.0.19.Final. Cache topologies and join information carry it. No cache is
-  distributed yet.
 
 ### Other changes
 

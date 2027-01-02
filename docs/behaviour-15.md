@@ -79,14 +79,17 @@ Infinispan 15.0.19.Final nodes on a `REPL_SYNC` cache: writes of each are read o
 leave and are killed, coordinators included, and after every step all report one stable topology and hold every entry.
 Each member also submits to the cluster executor: Keycloak's certificate reload notification (its type id and no
 fields), a runnable, and functions that answer, fail and are unknown to a member. A Java member is refused by this
-crate's node while its blocking executor is full, and reads the `CacheBackpressureFullException`. In a second cluster
-every member has a site, rack and machine, and each kind selects the other by every `ClusterExecutionPolicy`.
+crate's node while its blocking executor is full, and reads the `CacheBackpressureFullException`. The same steps run on
+a `DIST_SYNC` cache with two owners, where each entry must be on exactly two members. In further clusters a
+`DIST_SYNC` cache has one owner; every member has a site, rack and machine, and each kind selects the other by every
+`ClusterExecutionPolicy`; and entries are removed while a member of either kind joins.
 
 ## Where the port differs from Java
 
 | Java | Here | Why |
 |---|---|---|
 | `commands/write/RemoveCommand.shouldReplicate`: a removal that finds nothing on the primary owner is not sent to the backups, a retried one (and a retried `computeIfPresent`) neither | a retried one is sent (`cache::write_pipeline`, `apply_on_primary`) | the new primary owner of a retried removal may have applied the first attempt as a backup, and another owner may not: not sent, that owner keeps the removed entry. The frames are the ones any removal uses |
+| `ComputeCommand` of a `DIST_SYNC` cache: every backup owner gets the function and runs it. One that is still receiving the segment asks an owner for the value, and the primary owner, which has not waited for it, may already hold the function's result; one that applied the first attempt of a retried compute runs it again | when a backup owner does not read the segment yet, or the compute is retried, the primary owner sends what the function gave it as a plain write or removal (`cache::write_pipeline`, `compute_result`) | in Java that owner applies the function twice and keeps a value no other owner has, and state transfer leaves it, since a write during the transfer outranks the state. Java members read these frames as any write. In a `REPL_SYNC` cache a retried compute still sends the function, as in Java |
 | `container/impl/DefaultSegmentedDataContainer.removeSegments` drops segments only in a distributed cache, so a replicated cache's member that a merge left out of the topology rejoins with its entries and receives the others' over them | it empties its container before it rejoins (`cache::write_pipeline`, `remove_segments_not`), so it ends with what the preferred partition holds | under the default merge policy (none) Java keeps on that member an entry the others removed during the split, a session that was logged out among them. The price is that an entry written only in the other partition is lost there too, where Java keeps it on that one member |
 
 ## Received messages
