@@ -23,6 +23,7 @@ its section below.
   ever, as in Java; it is now an error.
 - The rebalance of a replicated cache's unbalanced hash with a member of zero capacity panicked (Java throws a
   `NullPointerException` there).
+- A topology whose hashes differ in their number of segments panicked the state consumer.
 
 ## [0.1.0] - 2026-11-19
 
