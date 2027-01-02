@@ -14,7 +14,7 @@ use crate::marshall::error::{Error, Result};
 use crate::marshall::global::{self, Value};
 use crate::marshall::marshall_util::{marshall_size, unmarshall_size};
 use crate::marshall::primitives::{ByteReader, ByteWriter, PrimitiveValue};
-use jgroups::wire::address::{read_address, write_address};
+use jgroups::wire::address::{Address as JAddress, read_address, write_address};
 use jgroups::wire::stream::WireReader;
 
 /// `GlobalMarshaller.ID_NULL`: a `null`.
@@ -31,6 +31,9 @@ pub const ID_MAPS: u8 = 1;
 pub const ID_COLLECTIONS: u8 = 2;
 /// `Ids.JGROUPS_ADDRESS`: a JGroups address.
 pub const ID_JGROUPS_ADDRESS: u8 = 20;
+/// `Ids.JGROUPS_TOPOLOGY_AWARE_ADDRESS`: a `JGroupsTopologyAwareAddress`, what an address that is an `ExtendedUUID`
+/// is in Java. Framed as a `JGroupsAddress`.
+pub const ID_JGROUPS_TOPOLOGY_AWARE_ADDRESS: u8 = 30;
 /// `Ids.REPLICATED_CONSISTENT_HASH`.
 pub const ID_REPLICATED_CONSISTENT_HASH: u8 = 28;
 /// `Ids.PERSISTENT_UUID`.
@@ -142,11 +145,16 @@ impl ObjectOutput {
         }
     }
 
-    /// `writeObject(address)`: `JGroupsAddress` (id 20, `hasChildren=false`) or `PersistentUUID` (97).
+    /// `writeObject(address)`: `JGroupsAddress` (id 20, `hasChildren=false`), `JGroupsTopologyAwareAddress` (30) or
+    /// `PersistentUUID` (97).
     pub fn write_address(&mut self, a: &Address) {
         match a {
             Address::JGroups(j) => {
-                self.write_internal_header(ID_JGROUPS_ADDRESS);
+                let id = match j {
+                    JAddress::ExtendedUuid { .. } => ID_JGROUPS_TOPOLOGY_AWARE_ADDRESS,
+                    _ => ID_JGROUPS_ADDRESS,
+                };
+                self.write_internal_header(id);
                 let j = j.clone();
                 self.write_reusable(Reusable::Address(a.clone()), false, move |o| {
                     let mut buf = Vec::new();
@@ -327,7 +335,7 @@ impl<'a> ObjectInput<'a> {
             return Err(Error::UnknownTag { what: "address type byte", value: t as i64 });
         }
         match self.r.read_unsigned_byte()? {
-            ID_JGROUPS_ADDRESS => {
+            ID_JGROUPS_ADDRESS | ID_JGROUPS_TOPOLOGY_AWARE_ADDRESS => {
                 let r = self.read_reusable(false, |o| {
                     // ByteReader is Copy: peek the tail, let jgroups parse it, then consume what it used.
                     let mut peek = o.r;
