@@ -121,9 +121,9 @@ needs the sources: `git submodule update --init`.
 | `core/commands/GetAllCommandNodeCrashTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/commands/GetAllCommandStressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
 | `core/commands/GetAllCommandTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/commands/PutMapCommandNonTxTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/commands/PutMapCommandNonTxTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/commands/PutMapCommandStressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
-| `core/commands/PutMapCommandTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/commands/PutMapCommandTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/commands/StressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
 | `core/commands/module/TestGlobalConfiguration` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/commands/module/TestGlobalConfigurationBuilder` | out | - | shared base or helper of other classes, no test method of its own |
@@ -243,7 +243,7 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/DistSkipRemoteLookupTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/DistStorePreloadTest` | out | - | persistence stores |
 | `core/distribution/DistStoreTxDisjointSetTest` | out | - | persistence stores |
-| `core/distribution/DistSyncFuncTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/DistSyncFuncTest` | in | partial 12/16 | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/DistSyncL1FuncTest` | out | - | L1 cache |
 | `core/distribution/DistSyncL1PassivationFuncTest` | out | - | persistence stores |
 | `core/distribution/DistSyncL1PessimisticFuncTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
@@ -267,7 +267,7 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/MulticastInvalidationFuncTest` | out | - | L1 cache |
 | `core/distribution/MultipleNodesLeavingTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/PessimisticDistSyncTxStoreSharedTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
-| `core/distribution/PutMapReturnValueTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/PutMapReturnValueTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/RemoteGetFailureTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/RemoteGetPerfTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
 | `core/distribution/RemoteGetTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
@@ -276,27 +276,27 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/SingleOwnerTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/TestAddress` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/distribution/TestTopologyAwareAddress` | out | - | shared base or helper of other classes, no test method of its own |
-| `core/distribution/TriangleExceptionDuringMarshallingTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/distribution/TriangleOrderManagerTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/TriangleExceptionDuringMarshallingTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/TriangleOrderManagerTest` | in | ported | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/UnicastInvalidationFuncTest` | out | - | L1 cache |
 | `core/distribution/UnknownCacheStartTest` | in | not yet | cache manager and cache configuration |
 | `core/distribution/ZeroCapacityAdministrationTest` | out | - | cluster-wide cache administration at run time |
-| `core/distribution/ZeroCapacityNodeTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/ZeroCapacityNodeTest` | in | partial 1/7 | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/AffinityPartitionerTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/BaseCHPersistenceTest` | out | - | persistent global state (a state directory kept across restarts) |
-| `core/distribution/ch/CapacityFactorsFunctionalTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/ch/CapacityFactorsFunctionalTest` | in | adapted | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/DefaultConsistentHashPersistenceTest` | out | - | persistent global state (a state directory kept across restarts) |
 | `core/distribution/ch/ReplicatedConsistentHashFactoryTest` | in | ported | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/ReplicatedConsistentHashPersistenceTest` | out | - | persistent global state (a state directory kept across restarts) |
-| `core/distribution/ch/SyncConsistentHashFactoryKeyDistributionTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/ch/SyncConsistentHashFactoryKeyDistributionTest` | in | adapted | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/ch/SyncConsistentHashPersistenceTest` | out | - | persistent global state (a state directory kept across restarts) |
 | `core/distribution/ch/TopologyAwareSyncConsistentHashFactoryKeyDistributionTest` | in | no test methods | consistent hashing, partitioning, key groups and topology awareness |
-| `core/distribution/ch/impl/DefaultConsistentHashFactoryTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
-| `core/distribution/ch/impl/SyncConsistentHashFactoryTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/ch/impl/DefaultConsistentHashFactoryTest` | in | ported | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/ch/impl/SyncConsistentHashFactoryTest` | in | ported | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/groups/BaseUtilGroupTest` | in | no test methods | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/groups/GetGroupKeysTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/groups/GroupedKey` | out | - | shared base or helper of other classes, no test method of its own |
-| `core/distribution/groups/GroupsChFunctionalTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
+| `core/distribution/groups/GroupsChFunctionalTest` | in | partial 2/3 | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/groups/KXGrouper` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/distribution/groups/TransactionalGetGroupKeysTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/distribution/groups/WriteSkewGetGroupKeysTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
@@ -305,7 +305,7 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/rehash/ConcurrentNonOverlappingLeaveTest` | in | no test methods | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/ConcurrentOverlappingLeaveTest` | in | no test methods | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/ConsistencyStressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
-| `core/distribution/rehash/DataLossOnJoinOneOwnerTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/DataLossOnJoinOneOwnerTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/DistributionRehashSCI` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/distribution/rehash/L1StateTransferRemovesValueTest` | out | - | L1 cache |
 | `core/distribution/rehash/NonTxBackupOwnerBecomingPrimaryOwnerTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
@@ -321,10 +321,10 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/rehash/PessimisticStateTransferLocksTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/distribution/rehash/RehashAfterJoinWithPreloadTest` | out | - | persistence stores |
 | `core/distribution/rehash/RehashAfterPartitionMergeTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/distribution/rehash/RehashCompletedOnJoinTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/RehashCompletedOnJoinTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/RehashLeaveTestBase` | out | - | shared base or helper of other classes, no test method of its own |
 | `core/distribution/rehash/RehashStressTest` | out | - | stress, profiling or manual run that upstream leaves out of its default suite |
-| `core/distribution/rehash/RehashTestBase` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/RehashTestBase` | in | partial 1/2 | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/RehashWithL1Test` | out | - | L1 cache |
 | `core/distribution/rehash/RehashWithSharedStoreTest` | out | - | persistence stores |
 | `core/distribution/rehash/SharedStoreInvalidationDuringRehashTest` | out | - | persistence stores |
@@ -335,8 +335,8 @@ needs the sources: `git submodule update --init`.
 | `core/distribution/rehash/StateTransferOverwritingValueTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/TxL1StateTransferOverwriteTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/distribution/rehash/TxNonL1StateTransferOverwriteTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
-| `core/distribution/rehash/WorkDuringJoinTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
-| `core/distribution/rehash/WriteOperationDuringLeaverTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/WorkDuringJoinTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/distribution/rehash/WriteOperationDuringLeaverTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/distribution/rehash/XAResourceAdapter` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/distribution/topologyaware/TopologyAwareChFunctionalTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
 | `core/distribution/topologyaware/TopologyAwareConsistentHashFactoryTest` | in | not yet | consistent hashing, partitioning, key groups and topology awareness |
@@ -839,7 +839,7 @@ needs the sources: `git submodule update --init`.
 | `core/statetransfer/OutboundTransferTaskTest` | in | not yet | state transfer |
 | `core/statetransfer/PerCacheRebalancePolicyJmxTest` | out | - | JMX only |
 | `core/statetransfer/PrepareTimeoutTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
-| `core/statetransfer/PutAllDuringJoinTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/statetransfer/PutAllDuringJoinTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/statetransfer/ReadAfterLosingOwnershipTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/statetransfer/ReadAfterLostDataTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/statetransfer/RebalancePolicyJmxTest` | out | - | JMX only |
@@ -857,7 +857,7 @@ needs the sources: `git submodule update --init`.
 | `core/statetransfer/StateTransferDistSharedCacheLoaderFunctionalTest` | out | - | persistence stores |
 | `core/statetransfer/StateTransferExpiredStoreTest` | out | - | persistence stores |
 | `core/statetransfer/StateTransferFunctionalTest` | in | adapted | state transfer |
-| `core/statetransfer/StateTransferLargeObjectTest` | in | not yet | distributed (DIST_SYNC) reads, writes and rebalance |
+| `core/statetransfer/StateTransferLargeObjectTest` | in | adapted | distributed (DIST_SYNC) reads, writes and rebalance |
 | `core/statetransfer/StateTransferPessimisticTest` | out | - | needs transactions (batching, explicit locks and write skew checks included) |
 | `core/statetransfer/StateTransferRestart2Test` | in | not yet | state transfer |
 | `core/statetransfer/StateTransferRestartTest` | in | not yet | state transfer |
@@ -1506,4 +1506,5 @@ them on the wire between its nodes. Keycloak's clustered caches are `DIST_SYNC` 
 | `InvalidateL1Command` | L1 is not configured |
 | `GetKeyValueCommand` | runs on the node that reads; a remote read is a `ClusteredGetCommand` |
 | `Flag` and `EnumSet` objects | a command carries its flags as a long bit set |
+| `java.util.UUID` objects as keys or values (`UuidExternalizer`) | no clustered cache of Keycloak has them: its keys are strings and its own messages |
 | Java arrays other than `byte[]` inside a Java serialization stream | Keycloak does not use Java serialization for keys or values |

@@ -210,7 +210,7 @@ async fn fill_rust(cache: &Cache, n: usize) {
 
 fn routing_hash(r: &RustNode, cache: &str) -> (i32, i32, Vec<Address>) {
     let t = r.node.ltm.cache_topology(cache).unwrap();
-    let ch = t.current_ch.as_ref().unwrap().as_replicated();
+    let ch = t.current_ch.as_ref().unwrap().as_replicated().unwrap();
     let table = ch.routing_table_as_string(|_| String::new());
     (t.topology_id, java_string_hash(&table), ch.members().to_vec())
 }

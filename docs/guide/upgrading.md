@@ -42,6 +42,16 @@ Infinispan 14.0.35 stays on `0.1.x`.
 - A cluster of `0.1` nodes is not upgraded to `0.2` one node at a time: Infinispan 15 and JGroups 5.3 change the wire
   forms. Plan to restart the whole cluster, and do not count on Java 14.0.35 or 15.0.19 nodes joining a node of this
   branch while the port is in progress.
+- `ConsistentHash` has a `Distributed` variant, and `ConsistentHash::as_replicated` returns an `Option`: match on the
+  hash, or call the methods `ConsistentHash` has for both kinds. `ConsistentHashFactoryKind` has `TopologyAwareSync`
+  and `Default`, and `DefaultConsistentHash::locate_owners_for_segment` returns an `Owners` view instead of a slice.
+  The compiler points at each place.
+- `CacheConfig` has the fields `mode`, `num_owners`, `capacity_factor` and `groups`, and `CacheTransport` a required
+  `send` method (a command that gets no answer). Build a `CacheConfig` with `CacheConfig::new` and change what you
+  need, and add `send` to your own transport; the compiler points at each place. `CacheRpcPayload` has the variants
+  `BackupWrite` and `Ack`.
+- `WriteCommand` has a `PutMap` variant (a `putAll`: it has no single `key` or `segment`), `BackupOperation` a `PutMap`
+  one and `ResponseValue` a `Map` one. A `match` on these needs the new arm.
 
 ### Deprecated
 

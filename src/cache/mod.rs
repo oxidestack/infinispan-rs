@@ -9,5 +9,6 @@ pub mod equality;
 pub mod locking;
 pub mod testing;
 pub mod time_service;
+pub mod triangle;
 pub mod versioned;
 pub mod write_pipeline;

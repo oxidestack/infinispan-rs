@@ -10,6 +10,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::container::key_bytes;
 use super::write_pipeline::{CacheEngine, CacheError, EntryListener, Outcome};
 use crate::ch::address::Address;
 use crate::commands::compute_function::BiFunctionMapper;
@@ -121,14 +122,64 @@ impl Cache {
         Ok(self.visible(o.value))
     }
 
+    /// `putAll(map)`: stores every entry; of a key given twice the last value counts. The previous values are not
+    /// asked for (`CacheImpl.putAll` adds `IGNORE_RETURN_VALUES`).
+    pub async fn put_all(&self, entries: &[(CacheObject, CacheObject)]) -> Result<(), CacheError> {
+        self.put_all_with_metadata(entries, Metadata::DEFAULT).await
+    }
+
+    /// `putAll(map, lifespan, unit)`.
+    pub async fn put_all_with_lifespan(&self, entries: &[(CacheObject, CacheObject)], lifespan: Duration) -> Result<(), CacheError> {
+        let m = Metadata { expiry: Expiry::Expirable { lifespan: lifespan.as_millis() as i64, max_idle: -1 }, version: None };
+        self.put_all_with_metadata(entries, m).await
+    }
+
+    /// `putAll` with the expiration and version in `metadata`.
+    pub async fn put_all_with_metadata(&self, entries: &[(CacheObject, CacheObject)], metadata: Metadata) -> Result<(), CacheError> {
+        self.put_map(entries, metadata, flags::IGNORE_RETURN_VALUES).await.map(|_| ())
+    }
+
+    /// `getAndPutAll(map)`: as [`Self::put_all`], returning the keys that had a value, with it.
+    pub async fn get_and_put_all(&self, entries: &[(CacheObject, CacheObject)]) -> Result<Vec<(CacheObject, CacheObject)>, CacheError> {
+        let mut previous = self.put_map(entries, Metadata::DEFAULT, 0).await?;
+        previous.retain(|(_, value)| !value.is_null());
+        Ok(previous)
+    }
+
+    async fn put_map(&self, entries: &[(CacheObject, CacheObject)], metadata: Metadata, extra: i64) -> Result<Vec<(CacheObject, CacheObject)>, CacheError> {
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut seen = std::collections::HashSet::with_capacity(entries.len());
+        let mut last: Vec<(CacheObject, CacheObject)> = entries.iter().rev().filter(|(key, _)| seen.insert(key_bytes(key))).cloned().collect();
+        last.reverse();
+        self.engine
+            .execute_put_map(PutMap {
+                entries: last,
+                metadata: Some(metadata),
+                forwarded: false,
+                flags: self.flags | extra,
+                invocation_id: self.id(),
+                topology_id: -1,
+                internal_metadata: Vec::new(),
+            })
+            .await
+    }
+
     /// `putIfAbsent`: the existing value, or `None` when the value was stored.
     pub async fn put_if_absent(&self, key: &CacheObject, value: &CacheObject) -> Result<Option<CacheObject>, CacheError> {
+        self.put_if_absent_with_metadata(key, value, Metadata::DEFAULT).await
+    }
+
+    /// `putIfAbsent(key, value, lifespan, unit, maxIdle, unit)`: [`Self::put_if_absent`] with the expiration in
+    /// `metadata`.
+    pub async fn put_if_absent_with_metadata(&self, key: &CacheObject, value: &CacheObject, metadata: Metadata) -> Result<Option<CacheObject>, CacheError> {
         let o = self
             .run(WriteCommand::Put(PutKeyValue { internal_metadata: None,
                 key: key.clone(),
                 value: value.clone(),
                 segment: self.engine.segment_of(key)?,
-                metadata: Some(Metadata::DEFAULT),
+                metadata: Some(metadata),
                 value_matcher: ValueMatcher::MatchExpected,
                 invocation_id: self.id(),
                 flags: self.flags,
@@ -142,13 +193,28 @@ impl Cache {
 
     /// `compute(key, function)`: the new value (`None` when the function removed or never created it).
     pub async fn compute(&self, key: &CacheObject, function: UserValue) -> Result<Option<CacheObject>, CacheError> {
+        self.compute_command(key, function, false, Metadata::DEFAULT).await
+    }
+
+    /// `computeIfPresent(key, function)`: [`Self::compute`] of a key that has a value; `None` otherwise.
+    pub async fn compute_if_present(&self, key: &CacheObject, function: UserValue) -> Result<Option<CacheObject>, CacheError> {
+        self.compute_command(key, function, true, Metadata::DEFAULT).await
+    }
+
+    /// `computeIfPresent(key, function, lifespan, unit, maxIdle, unit)`: the value the function returns, the one it
+    /// was given included, is stored with the expiration in `metadata`.
+    pub async fn compute_if_present_with_metadata(&self, key: &CacheObject, function: UserValue, metadata: Metadata) -> Result<Option<CacheObject>, CacheError> {
+        self.compute_command(key, function, true, metadata).await
+    }
+
+    async fn compute_command(&self, key: &CacheObject, function: UserValue, compute_if_present: bool, metadata: Metadata) -> Result<Option<CacheObject>, CacheError> {
         let o = self
             .run(WriteCommand::Compute(Compute { internal_metadata: None,
                 key: key.clone(),
-                compute_if_present: false,
+                compute_if_present,
                 function: BiFunctionMapper::for_default_cache(function),
                 segment: self.engine.segment_of(key)?,
-                metadata: Some(Metadata::DEFAULT),
+                metadata: Some(metadata),
                 invocation_id: self.id(),
                 flags: self.flags,
                 topology_id: -1,
@@ -232,7 +298,8 @@ impl Cache {
         Ok(self.get(key).await?.is_some())
     }
 
-    /// `size()`: local for REPL.
+    /// `size()` of this node's entries. In a replicated cache that is the cache's size; in a distributed one it is the
+    /// size of this node's share (Java's `size()` asks every node, which is not ported).
     pub fn size(&self) -> usize {
         self.engine.size()
     }

@@ -484,13 +484,31 @@ impl TestCluster {
         await_initial_transfer: bool,
         state_transfer_timeout: Duration,
     ) -> Result<Arc<PhaseConfirmingHandler>, TopologyError> {
+        let join_info = repl_join_info_with_timeout(self.persistent_uuid(idx), state_transfer_timeout);
+        self.start_cache_joining(idx, cache_name, join_info, hook, await_initial_transfer, state_transfer_timeout).await
+    }
+
+    /// The `PersistentUUID` of node `idx`, which its join requests carry.
+    pub fn persistent_uuid(&self, idx: usize) -> Address {
+        self.node(idx).node.ltm.persistent_uuid()
+    }
+
+    /// As [`TestCluster::start_cache_hooked_with_timeout`], joining with `join_info` (a distributed cache's, say).
+    pub async fn start_cache_joining(
+        &self,
+        idx: usize,
+        cache_name: &str,
+        join_info: CacheJoinInfo,
+        hook: Option<Arc<dyn TransferHook>>,
+        await_initial_transfer: bool,
+        state_transfer_timeout: Duration,
+    ) -> Result<Arc<PhaseConfirmingHandler>, TopologyError> {
         let n = self.node(idx);
         let handler = PhaseConfirmingHandler::new(cache_name, &n.ltm, n.net_node.address.clone());
         if let Some(h) = hook {
             handler.set_transfer_hook(h);
         }
         n.handlers.lock().unwrap().insert(cache_name.to_string(), handler.clone());
-        let join_info = repl_join_info_with_timeout(n.node.ltm.persistent_uuid(), state_transfer_timeout);
         n.ltm.join(cache_name, join_info, handler.clone(), AllowReadWritesPartitionHandling::new() as Arc<dyn PartitionHandling>).await?;
         if await_initial_transfer && !handler.wait_for_initial_transfer(state_transfer_timeout).await {
             return Err(TopologyError(format!("TimeoutException: ISPN000658: Initial state transfer timed out for cache {cache_name} on {:?}", n.net_node.address)));

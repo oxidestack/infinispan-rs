@@ -8,4 +8,5 @@ pub mod compute_function;
 pub mod metadata;
 pub mod object;
 pub mod rpc;
+pub mod triangle;
 pub mod write;

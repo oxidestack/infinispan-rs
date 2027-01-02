@@ -22,6 +22,11 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
 - `compute` takes a function of the application's schema: register a `BiFunction` under a type id and pass its
   `UserValue`. The Java lambda of MockServer (`CacheLambda`, `marshall::lambda`) is gone from this line and stays on
   `v14`; `BiFunctionMapper.function` is a `UserValue`, and `CacheConfig` has a `schema` field.
+- `ConsistentHash` has a `Distributed` variant, `as_replicated` returns an `Option`, `ConsistentHashFactoryKind` has
+  `TopologyAwareSync` and `Default`, and `DefaultConsistentHash::locate_owners_for_segment` returns an `Owners` view.
+- `CacheConfig` has the fields `mode`, `num_owners`, `capacity_factor` and `groups`, `CacheTransport` a required
+  `send` method, and `CacheRpcPayload` the variants `BackupWrite` and `Ack`.
+- `WriteCommand` has a `PutMap` variant, `BackupOperation` a `PutMap` one and `ResponseValue` a `Map` one.
 - The write commands, `InternalCacheEntry` and `InternalCacheValue` have an `internal_metadata` field.
 
 ### Features
@@ -52,6 +57,13 @@ The next release is `0.2.0`, the port of Infinispan 15.0.19.Final, developed on 
   Java node was an unknown tag. `InternalCacheValue` gained `metadata`.
 - `UnsureResponse` is read and written (`Response::Unsure`): a node asked for a key of a segment it does not read
   answers it instead of "no value", and the reader asks again.
+
+### Features
+
+- The distributed consistent hash: `DefaultConsistentHash` and its wire form, the `SyncConsistentHashFactory`,
+  `TopologyAwareSyncConsistentHashFactory` and `DefaultConsistentHashFactory` placements, and key segments with
+  groups and `Grouper`s, checked against 15.0.19.Final. Cache topologies and join information carry it. No cache is
+  distributed yet.
 
 ### Other changes
 

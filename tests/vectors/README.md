@@ -63,6 +63,21 @@ the real `GlobalMarshaller` of a started (non-clustered) `DefaultCacheManager`, 
 `upstream-tools/generate-topology-vectors.sh --check` regenerates into a scratch directory and `cmp`s
 against the committed files.
 
+## Distributed consistent hash vectors
+
+Produced by `upstream-tools/generate-distribution-vectors.sh` (same jars and container image as the topology
+vectors; no MockServer sources), from the classes in `upstream-tools/distribution-vectors/src/gen/`; `--check`
+compares a fresh run with the committed files.
+
+- `dist_ch.hex` — chains of member changes through `SyncConsistentHashFactory`,
+  `TopologyAwareSyncConsistentHashFactory` and `DefaultConsistentHashFactory` (`create`, `updateMembers`,
+  `rebalance`, `union`), 1 to 4 owners, with capacity factors and site/rack/machine layouts.
+- `dist_wire.hex` — `DefaultConsistentHash` and addresses as the real `GlobalMarshaller` writes them.
+- `dist_keys.hex` — `HashFunctionPartitioner` and `GroupingPartitioner` segments of strings, arrays, boxed
+  values, `hashCode()` keys and grouped keys.
+- `dist_topology.hex` — `CacheJoinInfo` naming each distributed factory (ids 50, 52, 54) and `CacheTopology` of four
+  members before and during a rebalance, with current, pending and union hashes.
+
 ## Topology commands from a live pair
 
 `java_pair_topology.hex`, from `gen/PairCaptureGen.java` (`upstream-tools/generate-topology-vectors.sh --capture`):

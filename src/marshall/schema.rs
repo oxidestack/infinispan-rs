@@ -45,6 +45,8 @@
 //! assert_eq!(function.apply(&CacheObject::Null, None).unwrap(), Some(CacheObject::string("v")));
 //! ```
 
+use crate::ch::java_util::uuid_hash_code;
+use crate::protostream::types::Uuid;
 use std::any::TypeId;
 use std::collections::HashMap;
 use std::fmt;
@@ -309,7 +311,12 @@ impl Schema {
 
     /// The Java `hashCode` of the key `value`.
     pub fn java_hash_code(&self, value: &UserValue) -> Result<i32> {
-        let (registration, body) = self.resolve(value)?;
+        let (ty, body) = open(value.bytes())?;
+        // ProtoStream's own `UUID` needs no registration
+        if ty == Uuid::TYPE {
+            return Ok(body_of::<Uuid>(&body)?.java_hash_code());
+        }
+        let registration = self.types.get(&ty).ok_or_else(|| unknown(&ty))?;
         let hash_code = registration.hash_code.ok_or_else(|| Error::Malformed("the type is not registered as a key".into()))?;
         hash_code(&body)
     }
@@ -329,6 +336,12 @@ impl Schema {
 pub trait JavaHashCode {
     /// The value Java computes, from the same fields.
     fn java_hash_code(&self) -> i32;
+}
+
+impl JavaHashCode for Uuid {
+    fn java_hash_code(&self) -> i32 {
+        uuid_hash_code(self.most_significant_bits as i64, self.least_significant_bits as i64)
+    }
 }
 
 fn equals<M: Message + PartialEq>(a: &[u8], b: &[u8]) -> bool {
