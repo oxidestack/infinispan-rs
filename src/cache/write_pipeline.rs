@@ -1529,45 +1529,65 @@ impl CacheEngine {
             if dist.read_owners.contains(&me) {
                 return Ok(self.read_local(key).and_then(|_| self.container.peek(key)).map(|e| internal_value(e.to_internal())));
             }
-            let mut unsure = false;
-            for owner in dist.read_owners.iter().filter(|o| **o != me) {
-                let request = CacheRpcCommand {
-                    cache_name: self.cfg.name.clone(),
-                    payload: CacheRpcPayload::ClusteredGet(ClusteredGet { key: key.clone(), segment: Some(segment), flags: 0, is_write, topology_id: topology.topology_id }),
-                }
-                .to_bytes();
-                // `RemoteGetSingleKeyCollector`: the first successful answer wins, an owner that cannot tell or is gone
-                // leaves the question to the next one, and any other answer fails the read.
-                match self.transport.invoke(owner, request, self.cfg.remote_timeout).await {
-                    Ok(Some(Response::Successful(Some(v)))) => {
-                        return match *v {
-                            ResponseValue::InternalCacheValue(icv) => Ok(Some(icv)),
-                            other => Err(CacheError::Remote(format!("Unexpected response from {owner:?}: {other:?}"))),
-                        };
-                    }
-                    Ok(Some(Response::Successful(None))) | Ok(None) => return Ok(None),
-                    Ok(Some(Response::Unsure | Response::CacheNotFound)) | Err(RemoteError::Suspect(_)) => unsure = true,
-                    Ok(Some(Response::Exception(t))) => match t.kind {
-                        ExceptionKind::OutdatedTopology { .. } => unsure = true,
-                        _ => return Err(remote_read_error(owner, *t)),
-                    },
-                    Ok(Some(other @ Response::Unsuccessful(_))) => {
-                        return Err(CacheError::Remote(format!("Unexpected response from {owner:?}: {other:?}")));
-                    }
-                    Err(RemoteError::Timeout) => {
-                        return Err(CacheError::Timeout(format!("ISPN000476: Timed out waiting for responses for request from {owner:?}")));
-                    }
-                    Err(RemoteError::Other(m)) => return Err(CacheError::Remote(m)),
-                }
-            }
-            if !unsure {
-                return Ok(None);
+            if let Some(answer) = self.ask_owners(key, segment, is_write, topology.topology_id, &dist.read_owners).await? {
+                return Ok(answer);
             }
             // `remoteGetSingleKey`: no owner could tell, so the read runs again, in a newer topology if one came
             if tokio::time::Instant::now() >= deadline {
                 return Err(CacheError::Timeout(format!("ISPN000476: Timed out waiting for an owner of segment {segment}")));
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// `invokeCommandStaggered` with a `RemoteGetSingleKeyCollector`: asks the first read owner, and the next one when
+    /// that one cannot tell or takes more than its share of a tenth of the timeout (`StaggeredRequest`). The first
+    /// successful answer wins; an exception fails the read at once. `None` when no owner could tell.
+    async fn ask_owners(&self, key: &CacheObject, segment: i32, is_write: bool, topology_id: i32, owners: &[Address]) -> Result<Option<Option<InternalCacheValue>>, CacheError> {
+        let request = CacheRpcCommand {
+            cache_name: self.cfg.name.clone(),
+            payload: CacheRpcPayload::ClusteredGet(ClusteredGet { key: key.clone(), segment: Some(segment), flags: 0, is_write, topology_id }),
+        }
+        .to_bytes();
+        let deadline = tokio::time::Instant::now() + self.cfg.remote_timeout;
+        let mut targets = owners.iter();
+        let mut asked: Vec<(&Address, BoxFuture<'static, RpcResult>)> = Vec::with_capacity(owners.len());
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if let Some(owner) = targets.next() {
+                asked.push((owner, self.transport.invoke(owner, request.clone(), left)));
+            }
+            if asked.is_empty() {
+                return Ok(None);
+            }
+            let last = targets.len() == 0;
+            let patience = if last { left } else { left / 10 / owners.len() as u32 };
+            let (owner, answer) = match tokio::time::timeout(patience, first_answer(&mut asked)).await {
+                Ok(answered) => answered,
+                Err(_) if !last => continue,
+                Err(_) => (asked[0].0, Err(RemoteError::Timeout)),
+            };
+            match answer {
+                Ok(Some(Response::Successful(Some(v)))) => {
+                    return match *v {
+                        ResponseValue::InternalCacheValue(icv) => Ok(Some(Some(icv))),
+                        other => Err(CacheError::Remote(format!("Unexpected response from {owner:?}: {other:?}"))),
+                    };
+                }
+                Ok(Some(Response::Successful(None))) | Ok(None) => return Ok(Some(None)),
+                Ok(Some(Response::Unsure | Response::CacheNotFound)) | Err(RemoteError::Suspect(_)) => {}
+                Ok(Some(Response::Exception(t))) => match t.kind {
+                    ExceptionKind::OutdatedTopology { .. } => {}
+                    _ => return Err(remote_read_error(owner, *t)),
+                },
+                Ok(Some(other @ Response::Unsuccessful(_))) => {
+                    return Err(CacheError::Remote(format!("Unexpected response from {owner:?}: {other:?}")));
+                }
+                Err(RemoteError::Timeout) => {
+                    return Err(CacheError::Timeout(format!("ISPN000476: Timed out waiting for responses for request from {owner:?}")));
+                }
+                Err(RemoteError::Other(m)) => return Err(CacheError::Remote(m)),
+            }
         }
     }
 
@@ -1649,6 +1669,19 @@ impl CacheEngine {
         let _ = ObjectInput::new(request);
         CacheRpcCommand::from_bytes(request).ok()
     }
+}
+
+/// The first of `asked` to answer, which is taken out.
+async fn first_answer<'a>(asked: &mut Vec<(&'a Address, BoxFuture<'static, RpcResult>)>) -> (&'a Address, RpcResult) {
+    std::future::poll_fn(|cx| {
+        for i in 0..asked.len() {
+            if let std::task::Poll::Ready(answer) = asked[i].1.as_mut().poll(cx) {
+                return std::task::Poll::Ready((asked.swap_remove(i).0, answer));
+            }
+        }
+        std::task::Poll::Pending
+    })
+    .await
 }
 
 /// The lock owner a command's invocation id names.
