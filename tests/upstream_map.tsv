@@ -469,3 +469,4 @@ state_transfer_remove_race::an_expiration_while_a_member_joins_stays_removed	own
 state_transfer_remove_race::state_applied_between_a_remove_and_its_commit_does_not_bring_the_entry_back	own	-	-
 state_transfer_remove_race::a_retried_removal_reaches_every_owner	own	-	-
 fail_silently::a_write_that_cannot_lock_fails_silently_when_asked_to	own	-	-
+state_transfer_remove_race::a_member_merged_back_drops_what_the_majority_removed	own	-	-
