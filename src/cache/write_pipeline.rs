@@ -183,12 +183,18 @@ impl CacheConfig {
         Ok(())
     }
 
-    /// The `CacheJoinInfo` this cache joins with (`StateTransferManagerImpl.start`), `persistent_uuid` being the
-    /// node's.
-    pub(crate) fn join_info(&self, persistent_uuid: Address) -> CacheJoinInfo {
+    /// The `CacheJoinInfo` the member at `address` joins with (`StateTransferManagerImpl.start`), `persistent_uuid`
+    /// being the node's. The consistent hash factory is
+    /// `StateTransferManagerImpl.pickConsistentHashFactory`'s: the first member's counts for the whole cluster.
+    pub(crate) fn join_info(&self, address: &Address, persistent_uuid: Address) -> CacheJoinInfo {
         let distributed = self.mode == ClusterMode::DistSync;
+        let consistent_hash_factory = match (distributed, address.topology_ids()) {
+            (true, Some(_)) => ConsistentHashFactoryKind::TopologyAwareSync,
+            (true, None) => ConsistentHashFactoryKind::Sync,
+            (false, _) => ConsistentHashFactoryKind::SyncReplicated,
+        };
         CacheJoinInfo {
-            consistent_hash_factory: if distributed { ConsistentHashFactoryKind::Sync } else { ConsistentHashFactoryKind::SyncReplicated },
+            consistent_hash_factory,
             num_segments: self.num_segments,
             num_owners: self.num_owners,
             timeout: self.state_transfer_timeout.as_millis() as i64,

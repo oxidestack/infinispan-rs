@@ -193,7 +193,7 @@ impl ClusterNode {
         let name = cfg.name.clone();
         check_cache_name(&name).map_err(|e| TopologyError(e.to_string()))?;
         cfg.check().map_err(TopologyError)?;
-        let join_info = cfg.join_info(self.node.ltm.persistent_uuid());
+        let join_info = cfg.join_info(&self.node.address(), self.node.ltm.persistent_uuid());
         let transport = Arc::new(JGroupsCacheTransport { transport: self.transport.clone() });
         let distribution = DistributionManager::new();
         let dist = distribution.clone();

@@ -12,6 +12,7 @@ The clusters, one after the other: a REPL_SYNC cache; a DIST_SYNC cache with two
 every member reads every entry, each entry is held by exactly two members, and each member writes a key of every primary
 and backup; a DIST_SYNC cache with one owner, through joins and a leave that takes the only copies with it; then, each
 with a REPL_SYNC cache and a DIST_SYNC one with two owners, members that have a site, rack and machine, and the removals.
+In one more, the Rust member is the one that places the segments of such members.
 
 Needs Docker and the sibling checkouts jgroups-rs and caffeine-rs. Images are built for the host's architecture.
 
@@ -534,6 +535,14 @@ def locations(cluster):
         cluster.leave("rs")
 
 
+def rust_places(cluster):
+    """The Rust member creates the cache, so its choice of a consistent hash factory is the cluster's: a key is not on the
+    two members of one machine."""
+    for name, place in (("rs", ("lon", "r1", "m1")), ("java1", ("lon", "r1", "m1")), ("java2", ("lon", "r1", "m2"))):
+        cluster.start(name, location=place)
+    cluster.step("the Rust member placed the segments of located Java members")
+
+
 def kills(cluster):
     """Members that vanish without leaving, from rs, java1, java2 in that join order: a member of either kind, then a
     coordinator of either kind."""
@@ -601,7 +610,8 @@ def cleanup():
 def main():
     cleanup()
     build()
-    runs = ((0, scenario), (2, scenario), (1, one_owner), (0, locations), (2, locations), (0, removals), (2, removals))
+    runs = ((0, scenario), (2, scenario), (1, one_owner), (0, locations), (2, locations), (2, rust_places),
+            (0, removals), (2, removals))
     for owners, steps in runs:
         print("CACHE " + (f"DIST_SYNC, {owners} owners" if owners else "REPL_SYNC"), flush=True)
         docker("network", "create", PREFIX, stdout=subprocess.DEVNULL)

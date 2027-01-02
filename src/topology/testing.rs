@@ -28,6 +28,8 @@ use super::support::{BoxFuture, eager_spawn};
 use super::transport::{RemoteError, TopologyTransport};
 use super::wire::{ObjectInput, ObjectOutput};
 use crate::ch::address::Address;
+use crate::remoting::transport::TransportTopology;
+use jgroups::wire::address::Address as JAddress;
 
 /// `new CacheJoinInfo(SyncReplicatedConsistentHashFactory, 256 segments, ...)` as a REPL_SYNC cache
 /// with `numOwners` irrelevant to the replicated CH.
@@ -380,11 +382,28 @@ impl TestCluster {
 
     /// Create a node, not yet in any view with others and not started.
     pub fn add_node(&self) -> usize {
+        let (msb, lsb) = self.next_uuid();
+        self.add_node_with(Address::uuid(msb, lsb))
+    }
+
+    /// [`Self::add_node`] with an address that carries the node's site, rack and machine, as the transport makes it.
+    pub fn add_node_at(&self, place: &TransportTopology) -> usize {
+        let (most_sig_bits, least_sig_bits) = self.next_uuid();
+        let entries = [("site-id", &place.site), ("rack-id", &place.rack), ("machine-id", &place.machine)]
+            .into_iter()
+            .filter_map(|(key, value)| Some((key.as_bytes().to_vec(), value.clone()?.into_bytes())))
+            .collect();
+        self.add_node_with(Address::JGroups(JAddress::ExtendedUuid { most_sig_bits, least_sig_bits, flags: 0, entries }))
+    }
+
+    /// A distinct logical address per node.
+    fn next_uuid(&self) -> (i64, i64) {
         let mut id = self.next_id.lock().unwrap();
         *id += 1;
-        let n = *id;
-        // a distinct logical address per node
-        let address = Address::uuid(0x5000 + n * 0x111, 0x7000 + n * 0x37);
+        (0x5000 + *id * 0x111, 0x7000 + *id * 0x37)
+    }
+
+    fn add_node_with(&self, address: Address) -> usize {
         let (tx, _) = watch::channel(0);
         let net_node = Arc::new(NetNode {
             interceptor: Mutex::new(None),
