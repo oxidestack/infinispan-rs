@@ -2,8 +2,9 @@
 """An infinispan-rs member and two Infinispan 15.0.19.Final members on one REPL_SYNC cache, each in its own container.
 
 Writes of every member are read on every member; members of either kind join, leave and are killed, the coordinator included,
-and after each step every member must report one same stable topology and hold every entry. It fails on the first
-thing that does not happen.
+and after each step every member must report one same stable topology and hold every entry. The cluster executor runs
+between them, a Java member is refused by a Rust one whose blocking executor is full, and members of both kinds select
+each other by site, rack and machine. It fails on the first thing that does not happen.
 
 Needs Docker and the sibling checkouts jgroups-rs and caffeine-rs. Images are built for the host's architecture.
 
@@ -17,6 +18,9 @@ Every member answers one line per command (ClusterMember.java and examples/clust
   alien <key>  -> OK refused <type id>, for a value of a type another member's schema lacks
   reload, seen, fail <message>, alienfn  -> OK <every member's answer or failure, sorted, joined with ;>
   record <text>  -> OK, once a Runnable ran on every member
+  burst <name> (Java), two Runnables at once for the member <name>  -> OK <how each ended, sorted, joined with ;>
+  pool <threads> <queue> (Rust), its blocking executor's bounds  -> OK
+  where <ClusterExecutionPolicy>  -> OK <the names of the members it selects, sorted, joined with ;>
   get <key> -> VALUE <value|null>          fill <prefix> <n> -> OK          check <prefix> <n> -> BAD <count>
   size -> SIZE <local entries>             topology -> TOPOLOGY <id> <phase> <members> <owners hash>
   view -> VIEW <members of the cluster view>
@@ -70,7 +74,7 @@ def build():
 class Member:
     """A running member: its container's stdin and the answer lines of its stdout."""
 
-    def __init__(self, name, run):
+    def __init__(self, name, run, location=()):
         self.name = name
         self.container = f"{PREFIX}-{name}"
         self.answers = queue.Queue()
@@ -81,7 +85,7 @@ class Member:
             args += ["-v", f"{CACHE / 'bin'}:/h:ro", RUST_IMAGE, "/h/cluster_node"]
         else:
             args += [JAVA_IMAGE]
-        args += ["/stack.xml", "cluster", name]
+        args += ["/stack.xml", "cluster", name, *location]
         self.process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
@@ -125,20 +129,20 @@ class Member:
 
 
 class Cluster:
-    def __init__(self):
+    def __init__(self, runs=0):
         self.members = {}  # in join order: the first is the coordinator
-        self.runs = 0
+        self.runs = runs  # numbers the members' logs
         self.filled = {}  # prefix -> entry count, what every member must hold
         self.single = {}  # key -> value or None, what every member must hold
 
     def entries(self):
         return sum(self.filled.values()) + sum(v is not None for v in self.single.values())
 
-    def start(self, name, churn=True):
+    def start(self, name, churn=True, location=()):
         """Starts `name` and waits until it joined, while the others keep writing."""
         self.runs += 1
         writer = next(iter(self.members.values()), None)
-        member = Member(name, self.runs)
+        member = Member(name, self.runs, location)
         if writer and churn:
             prefix = f"join{self.runs}-"
             writer.send(f"fill {prefix} 200")
@@ -237,6 +241,25 @@ class Cluster:
         self.members["rs"].expect("alienfn", "OK null;unknown:100014;unknown:100014")
         self.step("the cluster executor ran functions and a runnable between every member")
 
+    def backpressure(self):
+        """A Rust member with one blocking thread and no queue runs one of two runnables a Java member sends it at once
+        and refuses the other; the Java member reads the refusal."""
+        rs = self.members["rs"]
+        rs.expect("pool 1 0", "OK")
+        self.members["java1"].expect("burst rs", "OK CacheBackpressureFullException;ran")
+        rs.expect("pool 150 5000", "OK")
+        self.step("a Java member read the refusal of a full blocking executor")
+
+    def located(self, places):
+        """Every member selects by every policy what lies, from its own site, rack and machine, where the policy says."""
+        levels = {"SITE": 1, "RACK": 2, "MACHINE": 3}
+        for name, member in self.members.items():
+            for level, n in levels.items():
+                for prefix, same in (("SAME", True), ("DIFFERENT", False)):
+                    selected = sorted(other for other in self.members if (places[other][:n] == places[name][:n]) == same)
+                    if selected:
+                        member.expect(f"where {prefix}_{level}", "OK " + ";".join(selected))
+
     def step(self, what):
         topology = self.verify()
         self.exchange()
@@ -255,6 +278,7 @@ def scenario(cluster):
     cluster.step("a Java member joined")
     cluster.schema()
     cluster.executor()
+    cluster.backpressure()
     cluster.leave("java2")
     cluster.step("a Java member left")
     cluster.start("java2")
@@ -272,6 +296,25 @@ def scenario(cluster):
     cluster.start("java2")
     cluster.step("a Java member joined a Rust coordinator")
     kills(cluster)
+    for name in list(cluster.members):
+        cluster.leave(name)
+    locations(cluster.runs)
+
+
+def locations(runs):
+    """A second cluster whose members have a site, rack and machine. The Rust member moves, to share with java1 its
+    machine, then its site alone, then nothing but the names of its rack and machine."""
+    cluster = Cluster(runs)
+    places = {"java1": ("lon", "r1", "m1"), "java2": ("lon", "r1", "m2")}
+    for name, place in places.items():
+        cluster.start(name, location=place)
+    for place in (("lon", "r1", "m1"), ("lon", "r2", "m1"), ("par", "r1", "m1")):
+        places["rs"] = place
+        cluster.start("rs", location=place)
+        cluster.step(f"the Rust member joined at {' '.join(place)}")
+        cluster.located(places)
+        cluster.step(f"every member selected the others by where they are, the Rust member at {' '.join(place)}")
+        cluster.leave("rs")
 
 
 def kills(cluster):
